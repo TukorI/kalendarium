@@ -210,61 +210,102 @@ fun MonthViewScreen(
         val weekCount = ((totalCells + 6) / 7).coerceAtLeast(5)
         val gridStartDate = firstOfMonth.plusDays(-leadingEmpty)
 
-        Column(
+        // Calendar Grid with Horizontal Pager for smooth swiping between months
+        val pagerState = androidx.compose.foundation.pager.rememberPagerState(
+            initialPage = 1000,
+            pageCount = { 2000 }
+        )
+
+        androidx.compose.runtime.LaunchedEffect(visibleMonth) {
+            val targetPage = 1000 + (visibleMonth.year - CalDate.today().year) * 12 + (visibleMonth.month - CalDate.today().month)
+            if (pagerState.currentPage != targetPage) {
+                runCatching { pagerState.scrollToPage(targetPage) }
+            }
+        }
+
+        androidx.compose.runtime.LaunchedEffect(pagerState.currentPage) {
+            val diff = pagerState.currentPage - 1000
+            val targetMonth = CalDate.today().startOfMonth().plusMonths(diff)
+            if (targetMonth.year != visibleMonth.year || targetMonth.month != visibleMonth.month) {
+                onShiftMonth((targetMonth.year * 12 + targetMonth.month) - (visibleMonth.year * 12 + visibleMonth.month))
+            }
+        }
+
+        androidx.compose.foundation.pager.HorizontalPager(
+            state = pagerState,
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (!splitMode) Modifier.weight(1f) else Modifier)
-        ) {
-            for (weekIdx in 0 until weekCount) {
-                val weekFirstDate = gridStartDate.plusDays(weekIdx * 7)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(if (!splitMode) Modifier.weight(1f) else Modifier)
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    if (showWeekNumbers) {
-                        Box(
-                            modifier = Modifier
-                                .width(26.dp)
-                                .padding(top = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = weekFirstDate.isoWeekNumber().toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ext.tertiaryText
+        ) { page ->
+            val diff = page - 1000
+            val pageMonth = CalDate.today().startOfMonth().plusMonths(diff)
+            val firstOfPageMonth = pageMonth.startOfMonth()
+            val daysInPageMonth = firstOfPageMonth.daysInMonth()
+            val pageLeadingEmpty = if (firstDayMonday) {
+                firstOfPageMonth.dayOfWeekIso() - 1
+            } else {
+                val iso = firstOfPageMonth.dayOfWeekIso()
+                if (iso == 7) 0 else iso
+            }
+            val pageTotalCells = pageLeadingEmpty + daysInPageMonth
+            val pageWeekCount = ((pageTotalCells + 6) / 7).coerceAtLeast(5)
+            val pageGridStartDate = firstOfPageMonth.plusDays(-pageLeadingEmpty)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+            ) {
+                for (weekIdx in 0 until pageWeekCount) {
+                    val weekFirstDate = pageGridStartDate.plusDays(weekIdx * 7)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (!splitMode) Modifier.weight(1f) else Modifier)
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        if (showWeekNumbers) {
+                            Box(
+                                modifier = Modifier
+                                    .width(26.dp)
+                                    .padding(top = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = weekFirstDate.isoWeekNumber().toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ext.tertiaryText
+                                )
+                            }
+                        }
+
+                        for (col in 0 until 7) {
+                            val cellDate = weekFirstDate.plusDays(col)
+                            val isInCurrentMonth = cellDate.month == pageMonth.month && cellDate.year == pageMonth.year
+                            val isToday = cellDate == today
+                            val isSelected = cellDate == selectedDate
+                            val dayEvents = occurrencesByDate[cellDate].orEmpty()
+
+                            MonthDayCell(
+                                date = cellDate,
+                                isInCurrentMonth = isInCurrentMonth,
+                                isToday = isToday,
+                               isSelected = isSelected,
+                                splitMode = splitMode,
+                                dayOccurrences = dayEvents,
+                                onClick = {
+                                    if (isSelected) {
+                                        onOpenDayTimeline(cellDate)
+                                    } else {
+                                        onSelectDate(cellDate)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
-
-                    for (col in 0 until 7) {
-                        val cellDate = weekFirstDate.plusDays(col)
-                        val isInCurrentMonth = cellDate.month == visibleMonth.month && cellDate.year == visibleMonth.year
-                        val isToday = cellDate == today
-                        val isSelected = cellDate == selectedDate
-                        val dayEvents = occurrencesByDate[cellDate].orEmpty()
-
-                        MonthDayCell(
-                            date = cellDate,
-                            isInCurrentMonth = isInCurrentMonth,
-                            isToday = isToday,
-                            isSelected = isSelected,
-                            splitMode = splitMode,
-                            dayOccurrences = dayEvents,
-                            onClick = {
-                                if (isSelected) {
-                                    onOpenDayTimeline(cellDate)
-                                } else {
-                                    onSelectDate(cellDate)
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = ext.separator.copy(alpha = 0.6f))
                 }
-                HorizontalDivider(thickness = 0.5.dp, color = ext.separator.copy(alpha = 0.6f))
             }
         }
 
