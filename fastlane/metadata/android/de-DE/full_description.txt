@@ -1,0 +1,15 @@
+Kalendarium ist eine zu 100 % quelloffene, trackerfreie Android-Kalender-App im minimalistischen Stil mit nativem Dunkelmodus, vollständiger DAVx⁵-Integration und direkter CalDAV-Unterstützung.
+
+Funktionen:
+- Jahres-, Monats- (Split-Ansicht & Vollbild) und Tages-/Zeitachsen-Ansicht
+- 100 % Open Source (GPL-3.0), ohne Google Play Services, ohne Firebase, ohne Tracker
+- Native DAVx⁵- & Systemkalender-Kompatibilität über Android CalendarContract (inkl. Lesen, Erstellen, Bearbeiten und Löschen)
+- Zusätzliche optionale direkte CalDAV-Synchronisation (Nextcloud, Radicale, Baïkal, Mailbox.org, Posteo, Fastmail)
+- Verschlüsselte Speicherung direkter Zugangsdaten über den Android Keystore
+- Lokale Offline-Kalender sowie .ics-Import und -Export
+- Kalenderwochen (ISO-8601), anpassbarer Wochenstart und wiederkehrende Termine
+- Direkte Termin-Erkennung (100 % offline): Text mit Datum/Uhrzeit aus Browser oder E-Mail markieren ("Als Termin vorschlagen"), teilen oder .ics-Dateien direkt öffnen
+
+Unterstützen:
+https://buymeacoffee.com/tukori
+

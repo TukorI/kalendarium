@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Kalendarium</string>
+    <string name="nav_today">Today</string>
+    <string name="nav_calendars">Calendars</string>
+    <string name="nav_settings">Options</string>
+    <string name="action_add_event">New Event</string>
+    <string name="action_search">Search</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_add">Add</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_done">Done</string>
+    <string name="all_day">All-day</string>
+    <string name="no_events_day">No Events</string>
+    <string name="foss_badge">100% Open Source · Zero Trackers</string>
+    <string name="process_text_suggest_event">Suggest as event</string>
+</resources>

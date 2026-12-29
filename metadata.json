@@ -1,0 +1,6 @@
+{
+  "name": "Kalendarium",
+  "description": "100% Open-Source CalDAV- & DAVx5-Kalender im Apple-Kalender-Design mit dunklem Modus und ohne Tracker, bereit für F-Droid und IzzyOnDroid.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

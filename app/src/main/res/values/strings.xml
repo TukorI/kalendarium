@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Kalendarium</string>
+    <string name="nav_today">Heute</string>
+    <string name="nav_calendars">Kalender</string>
+    <string name="nav_settings">Optionen</string>
+    <string name="action_add_event">Neuer Termin</string>
+    <string name="action_search">Suchen</string>
+    <string name="action_cancel">Abbrechen</string>
+    <string name="action_save">Sichern</string>
+    <string name="action_add">Hinzufügen</string>
+    <string name="action_edit">Bearbeiten</string>
+    <string name="action_delete">Löschen</string>
+    <string name="action_done">Fertig</string>
+    <string name="all_day">Ganztägig</string>
+    <string name="no_events_day">Keine Termine</string>
+    <string name="foss_badge">100% Open Source · Ohne Tracker</string>
+    <string name="process_text_suggest_event">Als Termin vorschlagen</string>
+</resources>

@@ -1,0 +1,417 @@
+package com.example.data
+
+import com.example.data.caldav.CalDavClient
+import com.example.data.caldav.ICalendarCodec
+import com.example.data.local.CalDavAccountEntity
+import com.example.data.local.CalendarDao
+import com.example.data.local.CalendarEntity
+import com.example.data.local.CredentialCipher
+import com.example.data.local.EventEntity
+import com.example.data.local.SyncAction
+import com.example.ui.theme.CalendarColorOption
+import kotlinx.coroutines.flow.Flow
+import java.util.UUID
+
+class CalendarRepository(
+    private val dao: CalendarDao,
+    private val calDavClient: CalDavClient = CalDavClient()
+) {
+    val accounts: Flow<List<CalDavAccountEntity>> = dao.observeAccounts()
+    val calendars: Flow<List<CalendarEntity>> = dao.observeCalendars()
+    val visibleEvents: Flow<List<EventEntity>> = dao.observeVisibleEvents()
+
+    suspend fun ensureDefaultCalendar() {
+        if (dao.getAllCalendars().isEmpty()) {
+            dao.insertCalendar(
+                CalendarEntity(
+                    accountId = null,
+                    name = "Persönlich",
+                    colorHex = CalendarColorOption.BLUE.hex,
+                    isVisible = true
+                )
+            )
+        }
+    }
+
+    suspend fun createLocalCalendar(name: String, colorHex: Long) {
+        dao.insertCalendar(
+            CalendarEntity(
+                accountId = null,
+                name = name.trim().ifBlank { "Kalender" },
+                colorHex = colorHex,
+                isVisible = true
+            )
+        )
+    }
+
+    suspend fun setCalendarVisibility(calendarId: Long, visible: Boolean) {
+        dao.setCalendarVisibility(calendarId, visible)
+    }
+
+    suspend fun deleteLocalCalendar(calendarId: Long) {
+        val cal = dao.getCalendarById(calendarId) ?: return
+        if (cal.accountId == null) {
+            dao.deleteCalendarById(calendarId)
+            ensureDefaultCalendar()
+        }
+    }
+
+    suspend fun getEventsForLocalCalendar(calendarId: Long): List<EventEntity> =
+        dao.getEventsForCalendar(calendarId)
+
+    suspend fun saveEvent(
+        existingEventId: Long?,
+        calendarId: Long,
+        title: String,
+        location: String,
+        description: String,
+        startMillis: Long,
+        endMillis: Long,
+        isAllDay: Boolean,
+        recurrenceRule: String
+    ): Result<Unit> = runCatching {
+        val targetCalendar = dao.getCalendarById(calendarId)
+            ?: throw IllegalStateException("Kalender nicht gefunden.")
+        val existing = existingEventId?.let { dao.getEventById(it) }
+        val movedCalendar = existing != null && existing.calendarId != calendarId
+        val targetIsCalDav = targetCalendar.accountId != null && !targetCalendar.calDavUrl.isNullOrBlank()
+
+        // If event moved away from an old CalDAV calendar, delete the old remote copy
+        if (movedCalendar && existing != null && !existing.calDavHref.isNullOrBlank()) {
+            val oldCal = dao.getCalendarById(existing.calendarId)
+            if (oldCal?.accountId != null) {
+                runCatching {
+                    val oldAccount = dao.getAccountById(oldCal.accountId)
+                    if (oldAccount != null) {
+                        val oldPass = CredentialCipher.decrypt(oldAccount.encryptedPassword)
+                        calDavClient.deleteEvent(
+                            targetEventUrl = existing.calDavHref,
+                            etag = existing.etag,
+                            username = oldAccount.username,
+                            password = oldPass,
+                            allowInsecureHttp = oldAccount.allowInsecureHttp
+                        )
+                    }
+                }
+            }
+        }
+
+        val uid = if (movedCalendar) UUID.randomUUID().toString() else (existing?.uid ?: UUID.randomUUID().toString())
+        val newCalDavHref = when {
+            !targetIsCalDav -> null
+            existing == null || movedCalendar -> "${targetCalendar.calDavUrl!!.trimEnd('/')}/$uid.ics"
+            else -> existing.calDavHref ?: "${targetCalendar.calDavUrl!!.trimEnd('/')}/$uid.ics"
+        }
+
+        val updated = if (existing == null || movedCalendar) {
+            EventEntity(
+                id = existing?.id ?: 0L,
+                calendarId = calendarId,
+                uid = uid,
+                title = title.trim().ifBlank { "Neuer Termin" },
+                location = location.trim(),
+                description = description.trim(),
+                startMillis = startMillis,
+                endMillis = endMillis,
+                isAllDay = isAllDay,
+                recurrenceRule = recurrenceRule,
+                calDavHref = newCalDavHref,
+                etag = null,
+                pendingSyncAction = if (targetIsCalDav) SyncAction.CREATE else SyncAction.SYNCED,
+                updatedAt = System.currentTimeMillis()
+            )
+        } else {
+            existing.copy(
+                calendarId = calendarId,
+                title = title.trim().ifBlank { "Neuer Termin" },
+                location = location.trim(),
+                description = description.trim(),
+                startMillis = startMillis,
+                endMillis = endMillis,
+                isAllDay = isAllDay,
+                recurrenceRule = recurrenceRule,
+                calDavHref = newCalDavHref,
+                pendingSyncAction = if (targetIsCalDav) {
+                    if (existing.pendingSyncAction == SyncAction.CREATE) SyncAction.CREATE else SyncAction.UPDATE
+                } else {
+                    SyncAction.SYNCED
+                },
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+
+        val savedId = dao.insertEvent(updated)
+        val persisted = updated.copy(id = if (existing != null) existing.id else savedId)
+
+        if (targetIsCalDav) {
+            runCatching {
+                val account = dao.getAccountById(targetCalendar.accountId!!)
+                if (account != null) {
+                    val password = CredentialCipher.decrypt(account.encryptedPassword)
+                    val targetHref = persisted.calDavHref ?: "${targetCalendar.calDavUrl!!.trimEnd('/')}/${persisted.uid}.ics"
+                    val ics = ICalendarCodec.serializeEvent(persisted)
+                    val (href, newEtag) = calDavClient.putEvent(
+                        targetEventUrl = targetHref,
+                        icsPayload = ics,
+                        etag = if (persisted.pendingSyncAction == SyncAction.UPDATE) persisted.etag else null,
+                        username = account.username,
+                        password = password,
+                        allowInsecureHttp = account.allowInsecureHttp
+                    )
+                    dao.updateEvent(
+                        persisted.copy(
+                            calDavHref = href,
+                            etag = newEtag ?: persisted.etag,
+                            pendingSyncAction = SyncAction.SYNCED
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun deleteEvent(eventId: Long): Result<Unit> = runCatching {
+        val event = dao.getEventById(eventId) ?: return@runCatching
+        val calendar = dao.getCalendarById(event.calendarId)
+        val isCalDav = calendar?.accountId != null && !event.calDavHref.isNullOrBlank()
+
+        if (!isCalDav || event.pendingSyncAction == SyncAction.CREATE) {
+            dao.deleteEventById(eventId)
+            return@runCatching
+        }
+
+        dao.updateEvent(event.copy(pendingSyncAction = SyncAction.DELETE))
+        runCatching {
+            val account = dao.getAccountById(calendar!!.accountId!!)
+            if (account != null) {
+                val password = CredentialCipher.decrypt(account.encryptedPassword)
+                calDavClient.deleteEvent(
+                    targetEventUrl = event.calDavHref!!,
+                    etag = event.etag,
+                    username = account.username,
+                    password = password,
+                    allowInsecureHttp = account.allowInsecureHttp
+                )
+                dao.deleteEventById(eventId)
+            }
+        }
+    }
+
+    suspend fun addAndSyncCalDavAccount(
+        displayName: String,
+        serverUrl: String,
+        username: String,
+        password: String,
+        allowInsecureHttp: Boolean
+    ): Result<Int> = runCatching {
+        val discovery = calDavClient.discoverCalendars(
+            serverUrl = serverUrl,
+            username = username.trim(),
+            password = password,
+            allowInsecureHttp = allowInsecureHttp
+        )
+        val encrypted = CredentialCipher.encrypt(password)
+        val accountId = dao.insertAccount(
+            CalDavAccountEntity(
+                displayName = displayName.trim().ifBlank { discovery.normalizedServerUrl },
+                serverUrl = discovery.normalizedServerUrl,
+                username = username.trim(),
+                encryptedPassword = encrypted,
+                principalUrl = discovery.principalUrl,
+                calendarHomeUrl = discovery.calendarHomeUrl,
+                allowInsecureHttp = allowInsecureHttp,
+                lastSyncedAt = System.currentTimeMillis(),
+                lastError = null
+            )
+        )
+
+        val palette = CalendarColorOption.entries
+        discovery.calendars.forEachIndexed { idx, info ->
+            dao.insertCalendar(
+                CalendarEntity(
+                    accountId = accountId,
+                    name = info.displayName,
+                    colorHex = info.colorHex ?: palette[idx % palette.size].hex,
+                    isVisible = true,
+                    calDavUrl = info.href,
+                    cTag = info.cTag
+                )
+            )
+        }
+
+        syncAccount(accountId).getOrThrow()
+        discovery.calendars.size
+    }
+
+    suspend fun deleteCalDavAccount(accountId: Long) {
+        dao.deleteAccountById(accountId)
+        ensureDefaultCalendar()
+    }
+
+    suspend fun syncAllAccounts(): Result<Int> = runCatching {
+        val allAccounts = dao.getAllAccounts()
+        var totalSyncedEvents = 0
+        for (account in allAccounts) {
+            totalSyncedEvents += syncAccount(account.id).getOrThrow()
+        }
+        totalSyncedEvents
+    }
+
+    suspend fun syncAccount(accountId: Long): Result<Int> = runCatching {
+        val account = dao.getAccountById(accountId)
+            ?: throw IllegalStateException("CalDAV-Konto nicht gefunden.")
+        val password = CredentialCipher.decrypt(account.encryptedPassword)
+
+        try {
+            val discovery = calDavClient.discoverCalendars(
+                serverUrl = account.serverUrl,
+                username = account.username,
+                password = password,
+                allowInsecureHttp = account.allowInsecureHttp
+            )
+            val palette = CalendarColorOption.entries
+            discovery.calendars.forEachIndexed { idx, remoteCal ->
+                val existingCal = dao.getCalendarByUrl(remoteCal.href)
+                if (existingCal == null) {
+                    dao.insertCalendar(
+                        CalendarEntity(
+                            accountId = account.id,
+                            name = remoteCal.displayName,
+                            colorHex = remoteCal.colorHex ?: palette[idx % palette.size].hex,
+                            isVisible = true,
+                            calDavUrl = remoteCal.href,
+                            cTag = remoteCal.cTag
+                        )
+                    )
+                } else {
+                    dao.updateCalendar(
+                        existingCal.copy(
+                            name = remoteCal.displayName,
+                            cTag = remoteCal.cTag ?: existingCal.cTag
+                        )
+                    )
+                }
+            }
+
+            val accountCalendars = dao.getCalendarsByAccount(account.id)
+            var syncedCount = 0
+
+            for (calendar in accountCalendars) {
+                val calUrl = calendar.calDavUrl ?: continue
+                val localEvents = dao.getEventsForCalendar(calendar.id)
+
+                for (local in localEvents) {
+                    when (local.pendingSyncAction) {
+                        SyncAction.DELETE -> {
+                            if (!local.calDavHref.isNullOrBlank()) {
+                                calDavClient.deleteEvent(
+                                    targetEventUrl = local.calDavHref,
+                                    etag = local.etag,
+                                    username = account.username,
+                                    password = password,
+                                    allowInsecureHttp = account.allowInsecureHttp
+                                )
+                            }
+                            dao.deleteEventById(local.id)
+                        }
+                        SyncAction.CREATE, SyncAction.UPDATE -> {
+                            val targetHref = local.calDavHref ?: "${calUrl.trimEnd('/')}/${local.uid}.ics"
+                            val ics = ICalendarCodec.serializeEvent(local)
+                            val (href, newEtag) = calDavClient.putEvent(
+                                targetEventUrl = targetHref,
+                                icsPayload = ics,
+                                etag = if (local.pendingSyncAction == SyncAction.UPDATE) local.etag else null,
+                                username = account.username,
+                                password = password,
+                                allowInsecureHttp = account.allowInsecureHttp
+                            )
+                            dao.updateEvent(
+                                local.copy(
+                                    calDavHref = href,
+                                    etag = newEtag ?: local.etag,
+                                    pendingSyncAction = SyncAction.SYNCED
+                                )
+                            )
+                        }
+                    }
+                }
+
+                val remoteEvents = calDavClient.fetchCalendarEvents(
+                    calendarUrl = calUrl,
+                    username = account.username,
+                    password = password,
+                    allowInsecureHttp = account.allowInsecureHttp
+                )
+                val remoteHrefs = mutableSetOf<String>()
+                for (remote in remoteEvents) {
+                    remoteHrefs.add(remote.href)
+                    val parsedList = ICalendarCodec.parseVEvents(remote.calendarData)
+                    val parsed = parsedList.firstOrNull() ?: continue
+                    val existing = dao.getEventByHref(calendar.id, remote.href)
+                        ?: dao.getEventByUid(calendar.id, parsed.uid)
+
+                    if (existing == null) {
+                        dao.insertEvent(
+                            EventEntity(
+                                calendarId = calendar.id,
+                                uid = parsed.uid,
+                                title = parsed.title,
+                                location = parsed.location,
+                                description = parsed.description,
+                                startMillis = parsed.startMillis,
+                                endMillis = parsed.endMillis,
+                                isAllDay = parsed.isAllDay,
+                                recurrenceRule = parsed.recurrenceRule,
+                                calDavHref = remote.href,
+                                etag = remote.etag,
+                                pendingSyncAction = SyncAction.SYNCED,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                        )
+                    } else if (existing.pendingSyncAction == SyncAction.SYNCED) {
+                        dao.updateEvent(
+                            existing.copy(
+                                title = parsed.title,
+                                location = parsed.location,
+                                description = parsed.description,
+                                startMillis = parsed.startMillis,
+                                endMillis = parsed.endMillis,
+                                isAllDay = parsed.isAllDay,
+                                recurrenceRule = parsed.recurrenceRule,
+                                calDavHref = remote.href,
+                                etag = remote.etag,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                    syncedCount++
+                }
+
+                val currentLocal = dao.getEventsForCalendar(calendar.id)
+                for (local in currentLocal) {
+                    if (local.pendingSyncAction == SyncAction.SYNCED &&
+                        !local.calDavHref.isNullOrBlank() &&
+                        local.calDavHref !in remoteHrefs
+                    ) {
+                        dao.deleteEventById(local.id)
+                    }
+                }
+            }
+
+            dao.updateAccount(
+                account.copy(
+                    lastSyncedAt = System.currentTimeMillis(),
+                    lastError = null
+                )
+            )
+            syncedCount
+        } catch (t: Throwable) {
+            dao.updateAccount(
+                account.copy(
+                    lastError = t.localizedMessage ?: "Synchronisation fehlgeschlagen"
+                )
+            )
+            throw t
+        }
+    }
+}

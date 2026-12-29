@@ -1,0 +1,492 @@
+package com.example.data.system
+
+import android.Manifest
+import android.accounts.Account
+import android.content.ContentResolver
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.CalendarContract
+import androidx.core.content.ContextCompat
+import com.example.data.local.SyncAction
+import com.example.domain.CalDate
+import com.example.domain.CalendarSource
+import com.example.domain.UnifiedCalendar
+import com.example.domain.UnifiedEvent
+import com.example.domain.UnifiedOccurrence
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.withContext
+import java.util.TimeZone
+
+/**
+ * Reads and writes Android CalendarProvider (CalendarContract) calendars, events, and expanded
+ * instances, providing full native compatibility with DAVx5 (including RRULE, EXDATE, RDATE,
+ * and exception overrides).
+ */
+class SystemCalendarDataSource(private val context: Context) {
+
+    fun hasReadPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun hasWritePermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun observeChanges(): Flow<Unit> = callbackFlow {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                trySend(Unit)
+            }
+        }
+        if (hasReadPermission()) {
+            context.contentResolver.registerContentObserver(
+                CalendarContract.Events.CONTENT_URI,
+                true,
+                observer
+            )
+            context.contentResolver.registerContentObserver(
+                CalendarContract.Calendars.CONTENT_URI,
+                true,
+                observer
+            )
+        }
+        trySend(Unit)
+        awaitClose {
+            runCatching { context.contentResolver.unregisterContentObserver(observer) }
+        }
+    }
+
+    suspend fun getSystemCalendars(hiddenSystemCalendarIds: Set<Long>): List<UnifiedCalendar> =
+        withContext(Dispatchers.IO) {
+            if (!hasReadPermission()) return@withContext emptyList()
+            val canWrite = hasWritePermission()
+            val result = mutableListOf<UnifiedCalendar>()
+            val projection = arrayOf(
+                CalendarContract.Calendars._ID,
+                CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
+                CalendarContract.Calendars.ACCOUNT_NAME,
+                CalendarContract.Calendars.ACCOUNT_TYPE,
+                CalendarContract.Calendars.CALENDAR_COLOR,
+                CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL
+            )
+            runCatching {
+                context.contentResolver.query(
+                    CalendarContract.Calendars.CONTENT_URI,
+                    projection,
+                    null,
+                    null,
+                    "${CalendarContract.Calendars.ACCOUNT_NAME} ASC, ${CalendarContract.Calendars.CALENDAR_DISPLAY_NAME} ASC"
+                )?.use { cursor ->
+                    val idIdx = cursor.getColumnIndexOrThrow(CalendarContract.Calendars._ID)
+                    val nameIdx = cursor.getColumnIndexOrThrow(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME)
+                    val accNameIdx = cursor.getColumnIndexOrThrow(CalendarContract.Calendars.ACCOUNT_NAME)
+                    val accTypeIdx = cursor.getColumnIndexOrThrow(CalendarContract.Calendars.ACCOUNT_TYPE)
+                    val colorIdx = cursor.getColumnIndexOrThrow(CalendarContract.Calendars.CALENDAR_COLOR)
+                    val accessIdx = cursor.getColumnIndexOrThrow(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL)
+
+                    while (cursor.moveToNext()) {
+                        val sysId = cursor.getLong(idIdx)
+                        val name = cursor.getString(nameIdx) ?: "Systemkalender"
+                        val accName = cursor.getString(accNameIdx)
+                        val accType = cursor.getString(accTypeIdx) ?: ""
+                        val rawColor = cursor.getInt(colorIdx)
+                        val access = cursor.getInt(accessIdx)
+                        val isReadOnly = !canWrite || access < CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR
+                        val label = when {
+                            accType.contains("davdroid", ignoreCase = true) ||
+                                accType.contains("bitfire", ignoreCase = true) ->
+                                "DAVx⁵ · ${accName ?: "CalDAV"}"
+                            accName.isNullOrBlank() -> "System"
+                            else -> accName
+                        }
+                        val argbHex = (0xFF000000L or (rawColor.toLong() and 0x00FFFFFFL))
+                        result.add(
+                            UnifiedCalendar(
+                                id = "sys_$sysId",
+                                name = name,
+                                accountLabel = label,
+                                colorHex = if (rawColor == 0) 0xFF0A84FFL else argbHex,
+                                isVisible = sysId !in hiddenSystemCalendarIds,
+                                isReadOnly = isReadOnly,
+                                source = CalendarSource.SYSTEM_DAVX5,
+                                systemCalendarId = sysId
+                            )
+                        )
+                    }
+                }
+            }
+            result
+        }
+
+    suspend fun getSystemEvents(calendars: List<UnifiedCalendar>): List<UnifiedEvent> =
+        withContext(Dispatchers.IO) {
+            if (!hasReadPermission()) return@withContext emptyList()
+            val visibleCalMap = calendars
+                .filter { it.isVisible && it.systemCalendarId != null }
+                .associateBy { it.systemCalendarId!! }
+            if (visibleCalMap.isEmpty()) return@withContext emptyList()
+
+            val result = mutableListOf<UnifiedEvent>()
+            val projection = arrayOf(
+                CalendarContract.Events._ID,
+                CalendarContract.Events.CALENDAR_ID,
+                CalendarContract.Events.TITLE,
+                CalendarContract.Events.EVENT_LOCATION,
+                CalendarContract.Events.DESCRIPTION,
+                CalendarContract.Events.DTSTART,
+                CalendarContract.Events.DTEND,
+                CalendarContract.Events.DURATION,
+                CalendarContract.Events.ALL_DAY,
+                CalendarContract.Events.RRULE,
+                CalendarContract.Events.UID_2445
+            )
+            val selection = "${CalendarContract.Events.DELETED} != 1 AND " +
+                "(${CalendarContract.Events.STATUS} IS NULL OR ${CalendarContract.Events.STATUS} != ${CalendarContract.Events.STATUS_CANCELED})"
+
+            runCatching {
+                context.contentResolver.query(
+                    CalendarContract.Events.CONTENT_URI,
+                    projection,
+                    selection,
+                    null,
+                    "${CalendarContract.Events.DTSTART} ASC"
+                )?.use { cursor ->
+                    val idIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events._ID)
+                    val calIdIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.CALENDAR_ID)
+                    val titleIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.TITLE)
+                    val locIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.EVENT_LOCATION)
+                    val descIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.DESCRIPTION)
+                    val startIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.DTSTART)
+                    val endIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.DTEND)
+                    val durIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.DURATION)
+                    val allDayIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.ALL_DAY)
+                    val rruleIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.RRULE)
+                    val uidIdx = cursor.getColumnIndex(CalendarContract.Events.UID_2445)
+
+                    while (cursor.moveToNext()) {
+                        val sysCalId = cursor.getLong(calIdIdx)
+                        val cal = visibleCalMap[sysCalId] ?: continue
+                        val sysEventId = cursor.getLong(idIdx)
+                        val rawStart = cursor.getLong(startIdx)
+                        if (rawStart <= 0L) continue
+
+                        val isAllDay = cursor.getInt(allDayIdx) == 1
+                        val rawEnd = if (!cursor.isNull(endIdx)) cursor.getLong(endIdx) else 0L
+                        val durationStr = cursor.getString(durIdx)
+
+                        val (startMillis, endMillis) = normalizeStartEnd(
+                            rawStart = rawStart,
+                            rawEnd = rawEnd,
+                            durationStr = durationStr,
+                            isAllDay = isAllDay
+                        )
+
+                        val rrule = cursor.getString(rruleIdx).orEmpty().trim()
+                        val uid = if (uidIdx >= 0) cursor.getString(uidIdx).orEmpty() else ""
+
+                        result.add(
+                            UnifiedEvent(
+                                id = "sys_$sysEventId",
+                                unifiedCalendarId = cal.id,
+                                uid = uid.ifBlank { "sys-$sysEventId" },
+                                title = cursor.getString(titleIdx)?.takeIf { it.isNotBlank() } ?: "Ohne Titel",
+                                location = cursor.getString(locIdx).orEmpty(),
+                                description = cursor.getString(descIdx).orEmpty(),
+                                startMillis = startMillis,
+                                endMillis = endMillis,
+                                isAllDay = isAllDay,
+                                recurrenceRule = rrule,
+                                pendingSyncAction = SyncAction.SYNCED,
+                                source = CalendarSource.SYSTEM_DAVX5,
+                                systemEventId = sysEventId,
+                                isReadOnly = cal.isReadOnly
+                            )
+                        )
+                    }
+                }
+            }
+            result
+        }
+
+    /**
+     * Queries Android's CalendarContract.Instances for exact DAVx5 / System Calendar occurrences,
+     * faithfully handling RRULE (INTERVAL, BYDAY, COUNT, UNTIL), EXDATE, RDATE, and moved exceptions.
+     */
+    suspend fun getSystemOccurrencesForRange(
+        calendars: List<UnifiedCalendar>,
+        masterEventsById: Map<Long, UnifiedEvent>,
+        rangeStart: CalDate,
+        rangeEnd: CalDate
+    ): List<UnifiedOccurrence> = withContext(Dispatchers.IO) {
+        if (!hasReadPermission()) return@withContext emptyList()
+        val visibleCalMap = calendars
+            .filter { it.isVisible && it.systemCalendarId != null }
+            .associateBy { it.systemCalendarId!! }
+        if (visibleCalMap.isEmpty()) return@withContext emptyList()
+
+        // Pad query bounds by 1 day on each side so UTC all-day boundaries are always included
+        val queryStartMillis = rangeStart.plusDays(-1).toEpochMillis(0, 0)
+        val queryEndMillis = rangeEnd.plusDays(2).toEpochMillis(0, 0)
+
+        val projection = arrayOf(
+            CalendarContract.Instances.EVENT_ID,
+            CalendarContract.Instances.CALENDAR_ID,
+            CalendarContract.Instances.BEGIN,
+            CalendarContract.Instances.END,
+            CalendarContract.Instances.TITLE,
+            CalendarContract.Instances.EVENT_LOCATION,
+            CalendarContract.Instances.DESCRIPTION,
+            CalendarContract.Instances.ALL_DAY,
+            CalendarContract.Instances.RRULE
+        )
+
+        val out = mutableListOf<UnifiedOccurrence>()
+        runCatching {
+            CalendarContract.Instances.query(
+                context.contentResolver,
+                projection,
+                queryStartMillis,
+                queryEndMillis
+            )?.use { cursor ->
+                val eventIdIdx = cursor.getColumnIndexOrThrow(CalendarContract.Instances.EVENT_ID)
+                val calIdIdx = cursor.getColumnIndexOrThrow(CalendarContract.Instances.CALENDAR_ID)
+                val beginIdx = cursor.getColumnIndexOrThrow(CalendarContract.Instances.BEGIN)
+                val endIdx = cursor.getColumnIndexOrThrow(CalendarContract.Instances.END)
+                val titleIdx = cursor.getColumnIndexOrThrow(CalendarContract.Instances.TITLE)
+                val locIdx = cursor.getColumnIndexOrThrow(CalendarContract.Instances.EVENT_LOCATION)
+                val descIdx = cursor.getColumnIndexOrThrow(CalendarContract.Instances.DESCRIPTION)
+                val allDayIdx = cursor.getColumnIndexOrThrow(CalendarContract.Instances.ALL_DAY)
+                val rruleIdx = cursor.getColumnIndexOrThrow(CalendarContract.Instances.RRULE)
+
+                while (cursor.moveToNext()) {
+                    val sysCalId = cursor.getLong(calIdIdx)
+                    val cal = visibleCalMap[sysCalId] ?: continue
+                    val sysEventId = cursor.getLong(eventIdIdx)
+                    val rawBegin = cursor.getLong(beginIdx)
+                    val rawEnd = cursor.getLong(endIdx)
+                    val isAllDay = cursor.getInt(allDayIdx) == 1
+
+                    val (startMillis, endMillis) = if (isAllDay) {
+                        val utc = TimeZone.getTimeZone("UTC")
+                        val startDate = CalDate.fromEpochMillis(rawBegin, utc)
+                        val endDate = if (rawEnd > rawBegin) {
+                            val incl = CalDate.fromEpochMillis(rawEnd, utc).plusDays(-1)
+                            if (incl < startDate) startDate else incl
+                        } else startDate
+                        startDate.toEpochMillis(0, 0) to endDate.toEpochMillis(23, 59)
+                    } else {
+                        rawBegin to (if (rawEnd > rawBegin) rawEnd else rawBegin + 3_600_000L)
+                    }
+
+                    val occStartDate = CalDate.fromEpochMillis(startMillis)
+                    val occEndDate = CalDate.fromEpochMillis(endMillis).let {
+                        if (it < occStartDate) occStartDate else it
+                    }
+                    val masterEvent = masterEventsById[sysEventId] ?: UnifiedEvent(
+                        id = "sys_$sysEventId",
+                        unifiedCalendarId = cal.id,
+                        uid = "sys-$sysEventId",
+                        title = cursor.getString(titleIdx)?.takeIf { it.isNotBlank() } ?: "Ohne Titel",
+                        location = cursor.getString(locIdx).orEmpty(),
+                        description = cursor.getString(descIdx).orEmpty(),
+                        startMillis = startMillis,
+                        endMillis = endMillis,
+                        isAllDay = isAllDay,
+                        recurrenceRule = cursor.getString(rruleIdx).orEmpty().trim(),
+                        pendingSyncAction = SyncAction.SYNCED,
+                        source = CalendarSource.SYSTEM_DAVX5,
+                        systemEventId = sysEventId,
+                        isReadOnly = cal.isReadOnly
+                    )
+
+                    val clampedStart = if (occStartDate < rangeStart) rangeStart else occStartDate
+                    val clampedEnd = if (occEndDate > rangeEnd) rangeEnd else occEndDate
+                    var dayCursor = clampedStart
+                    while (dayCursor <= clampedEnd) {
+                        out.add(
+                            UnifiedOccurrence(
+                                event = masterEvent,
+                                occurrenceDate = dayCursor,
+                                startMillis = startMillis,
+                                endMillis = endMillis,
+                                calendarColorHex = cal.colorHex,
+                                calendarName = cal.name
+                            )
+                        )
+                        dayCursor = dayCursor.plusDays(1)
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    suspend fun insertOrUpdateSystemEvent(
+        existingSystemEventId: Long?,
+        systemCalendarId: Long,
+        title: String,
+        location: String,
+        description: String,
+        startMillis: Long,
+        endMillis: Long,
+        isAllDay: Boolean,
+        recurrenceRule: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!hasWritePermission()) {
+                throw SecurityException("Kalender-Schreibberechtigung fehlt.")
+            }
+            val values = ContentValues().apply {
+                put(CalendarContract.Events.CALENDAR_ID, systemCalendarId)
+                put(CalendarContract.Events.TITLE, title.trim().ifBlank { "Neuer Termin" })
+                put(CalendarContract.Events.EVENT_LOCATION, location.trim())
+                put(CalendarContract.Events.DESCRIPTION, description.trim())
+                put(CalendarContract.Events.ALL_DAY, if (isAllDay) 1 else 0)
+                if (isAllDay) {
+                    val utc = TimeZone.getTimeZone("UTC")
+                    val startDate = CalDate.fromEpochMillis(startMillis)
+                    val endDate = CalDate.fromEpochMillis(endMillis).let {
+                        if (it < startDate) startDate else it
+                    }
+                    put(CalendarContract.Events.DTSTART, startDate.toEpochMillis(0, 0, utc))
+                    put(CalendarContract.Events.DTEND, endDate.plusDays(1).toEpochMillis(0, 0, utc))
+                    put(CalendarContract.Events.EVENT_TIMEZONE, "UTC")
+                } else {
+                    put(CalendarContract.Events.DTSTART, startMillis)
+                    put(CalendarContract.Events.DTEND, if (endMillis > startMillis) endMillis else startMillis + 3_600_000L)
+                    put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
+                }
+                if (recurrenceRule.isNotBlank()) {
+                    put(CalendarContract.Events.RRULE, recurrenceRule)
+                    // CalendarContract requires DURATION instead of DTEND for recurring events in some sync adapters
+                    if (isAllDay) {
+                        val startDate = CalDate.fromEpochMillis(startMillis)
+                        val endDate = CalDate.fromEpochMillis(endMillis).let {
+                            if (it < startDate) startDate else it
+                        }
+                        var days = 1
+                        var cursor = startDate
+                        while (cursor < endDate && days < 365) {
+                            cursor = cursor.plusDays(1)
+                            days++
+                        }
+                        put(CalendarContract.Events.DURATION, "P${days}D")
+                        putNull(CalendarContract.Events.DTEND)
+                    } else {
+                        val mins = (((if (endMillis > startMillis) endMillis else startMillis + 3_600_000L) - startMillis) / 60_000L).coerceAtLeast(1L)
+                        put(CalendarContract.Events.DURATION, "PT${mins}M")
+                        putNull(CalendarContract.Events.DTEND)
+                    }
+                } else {
+                    putNull(CalendarContract.Events.RRULE)
+                    putNull(CalendarContract.Events.DURATION)
+                }
+            }
+            if (existingSystemEventId == null) {
+                context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
+                    ?: throw IllegalStateException("Termin konnte nicht in den Systemkalender geschrieben werden.")
+            } else {
+                val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, existingSystemEventId)
+                context.contentResolver.update(uri, values, null, null)
+            }
+            Unit
+        }
+    }
+
+    suspend fun deleteSystemEvent(systemEventId: Long): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!hasWritePermission()) {
+                throw SecurityException("Kalender-Schreibberechtigung fehlt.")
+            }
+            val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, systemEventId)
+            context.contentResolver.delete(uri, null, null)
+            Unit
+        }
+    }
+
+    suspend fun requestSystemCalendarSync() = withContext(Dispatchers.IO) {
+        if (!hasReadPermission()) return@withContext
+        val projection = arrayOf(
+            CalendarContract.Calendars.ACCOUNT_NAME,
+            CalendarContract.Calendars.ACCOUNT_TYPE
+        )
+        val accountsSeen = mutableSetOf<Pair<String, String>>()
+        runCatching {
+            context.contentResolver.query(
+                CalendarContract.Calendars.CONTENT_URI,
+                projection,
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val nameIdx = cursor.getColumnIndexOrThrow(CalendarContract.Calendars.ACCOUNT_NAME)
+                val typeIdx = cursor.getColumnIndexOrThrow(CalendarContract.Calendars.ACCOUNT_TYPE)
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(nameIdx)
+                    val type = cursor.getString(typeIdx)
+                    if (!name.isNullOrBlank() && !type.isNullOrBlank()) {
+                        accountsSeen.add(name to type)
+                    }
+                }
+            }
+            for ((name, type) in accountsSeen) {
+                val extras = Bundle().apply {
+                    putBoolean(ContentResolver.SYNC_EXTRAS_MANUAL, true)
+                    putBoolean(ContentResolver.SYNC_EXTRAS_EXPEDITED, true)
+                }
+                ContentResolver.requestSync(Account(name, type), CalendarContract.AUTHORITY, extras)
+            }
+        }
+    }
+
+    private fun normalizeStartEnd(
+        rawStart: Long,
+        rawEnd: Long,
+        durationStr: String?,
+        isAllDay: Boolean
+    ): Pair<Long, Long> {
+        return if (isAllDay) {
+            val utc = TimeZone.getTimeZone("UTC")
+            val startDate = CalDate.fromEpochMillis(rawStart, utc)
+            val endDate = when {
+                rawEnd > rawStart -> {
+                    val incl = CalDate.fromEpochMillis(rawEnd, utc).plusDays(-1)
+                    if (incl < startDate) startDate else incl
+                }
+                !durationStr.isNullOrBlank() -> {
+                    val days = (parseIsoDurationMillis(durationStr) / 86_400_000L).toInt().coerceAtLeast(1)
+                    startDate.plusDays(days - 1)
+                }
+                else -> startDate
+            }
+            startDate.toEpochMillis(0, 0) to endDate.toEpochMillis(23, 59)
+        } else {
+            val computedEnd = when {
+                rawEnd > rawStart -> rawEnd
+                !durationStr.isNullOrBlank() -> rawStart + parseIsoDurationMillis(durationStr)
+                else -> rawStart + 3_600_000L
+            }
+            rawStart to computedEnd
+        }
+    }
+
+    private fun parseIsoDurationMillis(duration: String): Long {
+        val upper = duration.uppercase()
+        var total = 0L
+        Regex("(\\d+)W").find(upper)?.groupValues?.get(1)?.toLongOrNull()?.let { total += it * 7 * 86_400_000L }
+        Regex("(\\d+)D").find(upper)?.groupValues?.get(1)?.toLongOrNull()?.let { total += it * 86_400_000L }
+        Regex("(\\d+)H").find(upper)?.groupValues?.get(1)?.toLongOrNull()?.let { total += it * 3_600_000L }
+        Regex("(\\d+)M").find(upper)?.groupValues?.get(1)?.toLongOrNull()?.let { total += it * 60_000L }
+        Regex("(\\d+)S").find(upper)?.groupValues?.get(1)?.toLongOrNull()?.let { total += it * 1_000L }
+        return if (total > 0L) total else 3_600_000L
+    }
+}
