@@ -4,7 +4,7 @@
 [![No Trackers](https://img.shields.io/badge/Trackers-0-green.svg)](https://reports.exodus-privacy.eu.org/)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-tukori-orange.svg)](https://buymeacoffee.com/tukori)
 
-**Kalendarium** ist eine moderne, 100 % quelloffene und trackerfreie Android-Kalender-App im minimalistischen Stil (angelehnt an das dunkle Apple-Kalender-Design). Entwickelt für maximale Privatsphäre, native **DAVx⁵**-Kompatibilität sowie direkte **CalDAV**-Synchronisation.
+**Kalendarium** ist eine moderne, 100 % quelloffene und trackerfreie Android-Kalender-App im eleganten, minimalistischen OLED-Dunkelmodus. Entwickelt für maximale Privatsphäre, native **DAVx⁵**-Kompatibilität sowie direkte **CalDAV**-Synchronisation.
 
 Perfekt geeignet für **F-Droid** und **IzzyOnDroid**.
 
