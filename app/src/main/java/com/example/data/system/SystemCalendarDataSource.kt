@@ -95,7 +95,12 @@ class SystemCalendarDataSource(private val context: Context) {
 
                     while (cursor.moveToNext()) {
                         val sysId = cursor.getLong(idIdx)
-                        val name = cursor.getString(nameIdx) ?: "Systemkalender"
+                        val rawName = cursor.getString(nameIdx)
+                        val name = when (rawName?.trim()) {
+                            "calendar_displayname_local" -> "Gerätekalender"
+                            null, "" -> "Systemkalender"
+                            else -> rawName
+                        }
                         val accName = cursor.getString(accNameIdx)
                         val accType = cursor.getString(accTypeIdx) ?: ""
                         val rawColor = cursor.getInt(colorIdx)
@@ -105,7 +110,7 @@ class SystemCalendarDataSource(private val context: Context) {
                             accType.contains("davdroid", ignoreCase = true) ||
                                 accType.contains("bitfire", ignoreCase = true) ->
                                 "DAVx⁵ · ${accName ?: "CalDAV"}"
-                            accName.isNullOrBlank() -> "System"
+                            accName.isNullOrBlank() || accName == "account_name_local" -> "Lokal (Gerät)"
                             else -> accName
                         }
                         val argbHex = (0xFF000000L or (rawColor.toLong() and 0x00FFFFFFL))

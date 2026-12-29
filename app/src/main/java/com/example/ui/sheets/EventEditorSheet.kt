@@ -62,11 +62,17 @@ import com.example.domain.UnifiedEvent
 import com.example.ui.theme.LocalKalenderColors
 import java.util.TimeZone
 
+import androidx.compose.material.icons.rounded.Cake
+import androidx.compose.material.icons.rounded.Event
+import com.example.domain.birthYear
+import com.example.domain.isBirthday
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EventEditorSheet(
     existingEvent: UnifiedEvent?,
     suggestedDraft: SuggestedEventDraft? = null,
+    isBirthdayMode: Boolean = false,
     initialDate: CalDate,
     initialHour: Int?,
     defaultDurationMinutes: Int,
@@ -90,6 +96,14 @@ fun EventEditorSheet(
         calendars.filter { !it.isReadOnly }.ifEmpty { calendars }
     }
 
+    val isInitiallyBirthday = existingEvent?.isBirthday() == true || isBirthdayMode
+    var isBirthday by remember(existingEvent, isBirthdayMode) {
+        mutableStateOf(isInitiallyBirthday)
+    }
+    var birthYearStr by remember(existingEvent) {
+        mutableStateOf(existingEvent?.birthYear()?.toString().orEmpty())
+    }
+
     val initialStartMillis = existingEvent?.startMillis ?: suggestedDraft?.startMillis
     val defaultStartDate = initialStartMillis?.let { CalDate.fromEpochMillis(it) } ?: initialDate
     val defaultStartTime = initialStartMillis?.let { CalTime.fromEpochMillis(it) }
@@ -111,23 +125,30 @@ fun EventEditorSheet(
     var description by remember(existingEvent, suggestedDraft) {
         mutableStateOf(existingEvent?.description ?: suggestedDraft?.description ?: "")
     }
-    var isAllDay by remember(existingEvent, suggestedDraft) {
-        mutableStateOf(existingEvent?.isAllDay ?: suggestedDraft?.isAllDay ?: false)
+    var isAllDay by remember(existingEvent, suggestedDraft, isBirthday) {
+        mutableStateOf(if (isBirthday) true else (existingEvent?.isAllDay ?: suggestedDraft?.isAllDay ?: false))
     }
     var startDate by remember(existingEvent, suggestedDraft) { mutableStateOf(defaultStartDate) }
     var startTime by remember(existingEvent, suggestedDraft) { mutableStateOf(defaultStartTime) }
     var endDate by remember(existingEvent, suggestedDraft) { mutableStateOf(defaultEndDate) }
     var endTime by remember(existingEvent, suggestedDraft) { mutableStateOf(defaultEndTime) }
-    var recurrence by remember(existingEvent, suggestedDraft) {
+    var recurrence by remember(existingEvent, suggestedDraft, isBirthday) {
         mutableStateOf(
-            RecurrenceFrequency.fromRRule(
+            if (isBirthday) RecurrenceFrequency.YEARLY else RecurrenceFrequency.fromRRule(
                 existingEvent?.recurrenceRule ?: suggestedDraft?.recurrenceRule
             )
         )
     }
-    var selectedCalendarId by remember(existingEvent, writableCalendars) {
+    var selectedCalendarId by remember(existingEvent, writableCalendars, isBirthday) {
+        val birthdayCal = if (isBirthday) {
+            writableCalendars.firstOrNull {
+                it.name.contains("geburtstag", ignoreCase = true) ||
+                it.name.contains("birthday", ignoreCase = true)
+            }
+        } else null
         mutableStateOf(
             existingEvent?.unifiedCalendarId
+                ?: birthdayCal?.id
                 ?: writableCalendars.firstOrNull { it.isVisible }?.id
                 ?: writableCalendars.firstOrNull()?.id
                 ?: ""

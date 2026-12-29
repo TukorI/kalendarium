@@ -27,12 +27,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.CalDate
 import com.example.ui.CalendarViewMode
 import com.example.ui.theme.LocalKalenderColors
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.rounded.Cake
+import androidx.compose.material.icons.rounded.EventNote
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 
 @Composable
 fun AppleCalendarTopBar(
@@ -44,9 +55,11 @@ fun AppleCalendarTopBar(
     onToggleMonthSplit: () -> Unit,
     onSearchClick: () -> Unit,
     onAddEventClick: () -> Unit,
+    onAddBirthdayClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val ext = LocalKalenderColors.current
+    var showAddMenu by remember { mutableStateOf(false) }
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -154,16 +167,43 @@ fun AppleCalendarTopBar(
                     )
                 }
                 Spacer(modifier = Modifier.width(2.dp))
-                IconButton(
-                    onClick = onAddEventClick,
-                    modifier = Modifier.testTag("add_event_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = "Neuer Termin",
-                        tint = ext.accentRed,
-                        modifier = Modifier.size(28.dp)
-                    )
+                Box {
+                    IconButton(
+                        onClick = { showAddMenu = true },
+                        modifier = Modifier.testTag("add_event_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Hinzufügen",
+                            tint = ext.accentRed,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showAddMenu,
+                        onDismissRequest = { showAddMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Icon(Icons.Rounded.EventNote, contentDescription = null, tint = ext.accentRed)
+                            },
+                            text = { Text("Neuer Termin") },
+                            onClick = {
+                                showAddMenu = false
+                                onAddEventClick()
+                            }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Cake, contentDescription = null, tint = Color(0xFFFF2D55))
+                            },
+                            text = { Text("Neuer Geburtstag 🎂") },
+                            onClick = {
+                                showAddMenu = false
+                                onAddBirthdayClick()
+                            }
+                        )
+                    }
                 }
             }
         }

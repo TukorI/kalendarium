@@ -32,6 +32,7 @@ import com.example.ui.theme.LocalKalenderColors
 
 @Composable
 fun AppleCalendarBottomBar(
+    isViewingToday: Boolean = true,
     onTodayClick: () -> Unit,
     onCalendarsClick: () -> Unit,
     onSettingsClick: () -> Unit,
@@ -52,20 +53,23 @@ fun AppleCalendarBottomBar(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // "Heute" is active red when viewing another date/month, muted when already on today
                 BottomBarAction(
                     label = "Heute",
                     icon = Icons.Rounded.Today,
-                    tint = ext.accentRed,
+                    tint = if (!isViewingToday) ext.accentRed else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                     onClick = onTodayClick,
                     testTag = "bottom_today_button"
                 )
+                // "Kalender" opens the calendar sheet - neutral color, not conflicting with active today
                 BottomBarAction(
                     label = "Kalender",
                     icon = Icons.Rounded.CalendarMonth,
-                    tint = ext.accentRed,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = onCalendarsClick,
                     testTag = "bottom_calendars_button"
                 )
+                // "Optionen"
                 BottomBarAction(
                     label = "Optionen",
                     icon = Icons.Outlined.Settings,

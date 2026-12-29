@@ -48,6 +48,7 @@ import com.example.domain.CalTime
 import com.example.domain.RecurrenceFrequency
 import com.example.domain.UnifiedEvent
 import com.example.domain.UnifiedOccurrence
+import com.example.domain.formatDisplayTitle
 import com.example.ui.theme.LocalKalenderColors
 
 @Composable
@@ -433,7 +434,7 @@ private fun MonthDayCell(
                         .padding(vertical = 1.dp)
                 ) {
                     Text(
-                        text = occ.event.title,
+                        text = occ.formatDisplayTitle(),
                         fontSize = 9.sp,
                         lineHeight = 11.sp,
                         color = color,
@@ -485,7 +486,7 @@ fun AgendaEventRow(
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = occurrence.event.title,
+                    text = occurrence.formatDisplayTitle(),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,

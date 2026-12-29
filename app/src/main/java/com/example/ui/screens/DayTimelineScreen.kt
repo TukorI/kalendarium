@@ -46,6 +46,7 @@ import com.example.domain.CalDate
 import com.example.domain.CalTime
 import com.example.domain.UnifiedEvent
 import com.example.domain.UnifiedOccurrence
+import com.example.domain.formatDisplayTitle
 import com.example.ui.theme.LocalKalenderColors
 import java.util.Locale
 
@@ -290,7 +291,7 @@ fun DayTimelineScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = occ.event.title,
+                                    text = occ.formatDisplayTitle(),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = color,
                                     maxLines = 1,
@@ -387,7 +388,7 @@ fun DayTimelineScreen(
                                     .weight(1f)
                             ) {
                                 Text(
-                                    text = occ.event.title,
+                                    text = occ.formatDisplayTitle(),
                                     style = MaterialTheme.typography.titleSmall,
                                     color = color,
                                     maxLines = 1,
