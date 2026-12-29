@@ -4,7 +4,7 @@
 [![No Trackers](https://img.shields.io/badge/Trackers-0-green.svg)](https://reports.exodus-privacy.eu.org/)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-tukori-orange.svg)](https://buymeacoffee.com/tukori)
 
-**Kalendarium** ist eine moderne, 100 % quelloffene und trackerfreie Android-Kalender-App im eleganten, minimalistischen OLED-Dunkelmodus. Entwickelt für maximale Privatsphäre, native **DAVx⁵**-Kompatibilität sowie direkte **CalDAV**-Synchronisation.
+**Kalendarium** ist eine moderne, 100 % quelloffene und trackerfreie Android-Kalender-App im eleganten, minimalistischen Dunkelmodus. Entwickelt für maximale Privatsphäre, native **DAVx⁵**-Kompatibilität sowie direkte **CalDAV**-Synchronisation.
 
 Perfekt geeignet für **F-Droid** und **IzzyOnDroid**.
 
@@ -12,7 +12,7 @@ Perfekt geeignet für **F-Droid** und **IzzyOnDroid**.
 
 ## ✨ Features
 
-- 🌑 **Minimalistisches OLED-Dark-Design:** Klares, fokussiertes Interface mit Jahres-, Monats- (Split- & Vollansicht) und Tages-/Zeitachsen-Ansicht.
+- 🌑 **Minimalistisches Dark-Design:** Klares, fokussiertes Interface mit Jahres-, Monats- (Split- & Vollansicht) und Tages-/Zeitachsen-Ansicht.
 - 🔄 **Vollständige DAVx⁵- & Systemkalender-Integration:** Synchronisiert nahtlos über Android `CalendarContract`. Unterstützt das Anzeigen, Erstellen, Bearbeiten und Löschen von Terminen.
 - 🌐 **Optionale direkte CalDAV-Anbindung:** Verbinde dich direkt mit Nextcloud, Radicale, Baïkal, Mailbox.org, Posteo, Fastmail & Co.
 - 🔐 **Sicher & verschlüsselt:** CalDAV-Passwörter werden hardwaregestützt über den **Android Keystore (AES-GCM)** verschlüsselt.
