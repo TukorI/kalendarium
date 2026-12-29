@@ -24,6 +24,9 @@ data class UserPreferences(
     val showWeekNumbers: Boolean = true,
     val defaultDurationMinutes: Int = 60,
     val monthSplitMode: Boolean = true,
+    val hideWeekends: Boolean = false,
+    val biometricLockEnabled: Boolean = false,
+    val defaultReminderMinutes: Int = 15,
     val hiddenSystemCalendarIds: Set<Long> = emptySet()
 )
 
@@ -35,6 +38,9 @@ class PreferencesRepository(private val context: Context) {
         val SHOW_WEEK_NUMBERS = booleanPreferencesKey("show_week_numbers")
         val DEFAULT_DURATION = intPreferencesKey("default_duration_minutes")
         val MONTH_SPLIT_MODE = booleanPreferencesKey("month_split_mode")
+        val HIDE_WEEKENDS = booleanPreferencesKey("hide_weekends")
+        val BIOMETRIC_LOCK = booleanPreferencesKey("biometric_lock")
+        val DEFAULT_REMINDER = intPreferencesKey("default_reminder_minutes")
         val HIDDEN_SYS_CALS = stringSetPreferencesKey("hidden_system_calendar_ids")
     }
 
@@ -52,6 +58,9 @@ class PreferencesRepository(private val context: Context) {
             showWeekNumbers = prefs[Keys.SHOW_WEEK_NUMBERS] ?: true,
             defaultDurationMinutes = prefs[Keys.DEFAULT_DURATION] ?: 60,
             monthSplitMode = prefs[Keys.MONTH_SPLIT_MODE] ?: true,
+            hideWeekends = prefs[Keys.HIDE_WEEKENDS] ?: false,
+            biometricLockEnabled = prefs[Keys.BIOMETRIC_LOCK] ?: false,
+            defaultReminderMinutes = prefs[Keys.DEFAULT_REMINDER] ?: 15,
             hiddenSystemCalendarIds = hiddenIds
         )
     }
@@ -74,6 +83,18 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setMonthSplitMode(split: Boolean) {
         context.dataStore.edit { it[Keys.MONTH_SPLIT_MODE] = split }
+    }
+
+    suspend fun setHideWeekends(hide: Boolean) {
+        context.dataStore.edit { it[Keys.HIDE_WEEKENDS] = hide }
+    }
+
+    suspend fun setBiometricLockEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.BIOMETRIC_LOCK] = enabled }
+    }
+
+    suspend fun setDefaultReminderMinutes(minutes: Int) {
+        context.dataStore.edit { it[Keys.DEFAULT_REMINDER] = minutes }
     }
 
     suspend fun setSystemCalendarVisibility(systemCalendarId: Long, visible: Boolean) {
