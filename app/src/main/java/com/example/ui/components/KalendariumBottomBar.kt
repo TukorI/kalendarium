@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalKalenderColors
 
 @Composable
-fun AppleCalendarBottomBar(
+fun KalendariumBottomBar(
     isViewingToday: Boolean = true,
     onTodayClick: () -> Unit,
     onCalendarsClick: () -> Unit,
@@ -53,7 +53,6 @@ fun AppleCalendarBottomBar(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // "Heute" is active red when viewing another date/month, muted when already on today
                 BottomBarAction(
                     label = "Heute",
                     icon = Icons.Rounded.Today,
@@ -61,7 +60,6 @@ fun AppleCalendarBottomBar(
                     onClick = onTodayClick,
                     testTag = "bottom_today_button"
                 )
-                // "Kalender" opens the calendar sheet - neutral color, not conflicting with active today
                 BottomBarAction(
                     label = "Kalender",
                     icon = Icons.Rounded.CalendarMonth,
@@ -69,7 +67,6 @@ fun AppleCalendarBottomBar(
                     onClick = onCalendarsClick,
                     testTag = "bottom_calendars_button"
                 )
-                // "Einstellungen"
                 BottomBarAction(
                     label = "Einstellungen",
                     icon = Icons.Outlined.Settings,

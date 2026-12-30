@@ -25,57 +25,57 @@ data class KalenderExtendedColors(
 
 val LocalKalenderColors = staticCompositionLocalOf {
     KalenderExtendedColors(
-        separator = AppleSeparatorDark,
-        tertiaryText = AppleLabelTertiaryDark,
-        elevatedCard = AppleSurfaceDark,
-        secondaryCard = AppleSurfaceSecondaryDark,
-        accentRed = AppleRedDark,
+        separator = KalenderSeparatorDark,
+        tertiaryText = KalenderLabelTertiaryDark,
+        elevatedCard = KalenderSurfaceDark,
+        secondaryCard = KalenderSurfaceSecondaryDark,
+        accentRed = KalenderRedDark,
         bottomBarBackground = Color(0xFF161618),
         isDark = true
     )
 }
 
-private val AppleDarkColorScheme = darkColorScheme(
-    primary = AppleRedDark,
+private val KalenderDarkColorScheme = darkColorScheme(
+    primary = KalenderRedDark,
     onPrimary = Color.White,
     primaryContainer = Color(0xFF3A1614),
-    onPrimaryContainer = AppleRedDark,
+    onPrimaryContainer = KalenderRedDark,
     secondary = Color(0xFF0A84FF),
     onSecondary = Color.White,
-    background = AppleBlack,
-    onBackground = AppleLabelPrimaryDark,
-    surface = AppleBlack,
-    onSurface = AppleLabelPrimaryDark,
-    surfaceVariant = AppleSurfaceDark,
-    onSurfaceVariant = AppleLabelSecondaryDark,
-    surfaceContainer = AppleSurfaceDark,
-    surfaceContainerHigh = AppleSurfaceSecondaryDark,
-    surfaceContainerHighest = AppleSurfaceTertiaryDark,
-    outline = AppleSeparatorDark,
-    outlineVariant = AppleSeparatorDark,
-    error = AppleRedDark,
+    background = KalenderBlack,
+    onBackground = KalenderLabelPrimaryDark,
+    surface = KalenderBlack,
+    onSurface = KalenderLabelPrimaryDark,
+    surfaceVariant = KalenderSurfaceDark,
+    onSurfaceVariant = KalenderLabelSecondaryDark,
+    surfaceContainer = KalenderSurfaceDark,
+    surfaceContainerHigh = KalenderSurfaceSecondaryDark,
+    surfaceContainerHighest = KalenderSurfaceTertiaryDark,
+    outline = KalenderSeparatorDark,
+    outlineVariant = KalenderSeparatorDark,
+    error = KalenderRedDark,
     onError = Color.White
 )
 
-private val AppleLightColorScheme = lightColorScheme(
-    primary = AppleRedLight,
+private val KalenderLightColorScheme = lightColorScheme(
+    primary = KalenderRedLight,
     onPrimary = Color.White,
     primaryContainer = Color(0xFFFFE5E5),
-    onPrimaryContainer = AppleRedLight,
+    onPrimaryContainer = KalenderRedLight,
     secondary = Color(0xFF007AFF),
     onSecondary = Color.White,
-    background = AppleWhite,
-    onBackground = AppleLabelPrimaryLight,
-    surface = AppleWhite,
-    onSurface = AppleLabelPrimaryLight,
-    surfaceVariant = AppleGroupedLight,
-    onSurfaceVariant = AppleLabelSecondaryLight,
-    surfaceContainer = AppleGroupedLight,
-    surfaceContainerHigh = AppleSurfaceSecondaryLight,
+    background = KalenderWhite,
+    onBackground = KalenderLabelPrimaryLight,
+    surface = KalenderWhite,
+    onSurface = KalenderLabelPrimaryLight,
+    surfaceVariant = KalenderGroupedLight,
+    onSurfaceVariant = KalenderLabelSecondaryLight,
+    surfaceContainer = KalenderGroupedLight,
+    surfaceContainerHigh = KalenderSurfaceSecondaryLight,
     surfaceContainerHighest = Color(0xFFD1D1D6),
-    outline = AppleSeparatorLight,
-    outlineVariant = AppleSeparatorLight,
-    error = AppleRedLight,
+    outline = KalenderSeparatorLight,
+    outlineVariant = KalenderSeparatorLight,
+    error = KalenderRedLight,
     onError = Color.White
 )
 
@@ -92,24 +92,24 @@ fun KalenderTheme(
     darkTheme: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) AppleDarkColorScheme else AppleLightColorScheme
+    val colorScheme = if (darkTheme) KalenderDarkColorScheme else KalenderLightColorScheme
     val extendedColors = if (darkTheme) {
         KalenderExtendedColors(
-            separator = AppleSeparatorDark,
-            tertiaryText = AppleLabelTertiaryDark,
-            elevatedCard = AppleSurfaceDark,
-            secondaryCard = AppleSurfaceSecondaryDark,
-            accentRed = AppleRedDark,
+            separator = KalenderSeparatorDark,
+            tertiaryText = KalenderLabelTertiaryDark,
+            elevatedCard = KalenderSurfaceDark,
+            secondaryCard = KalenderSurfaceSecondaryDark,
+            accentRed = KalenderRedDark,
             bottomBarBackground = Color(0xFF141416),
             isDark = true
         )
     } else {
         KalenderExtendedColors(
-            separator = AppleSeparatorLight,
+            separator = KalenderSeparatorLight,
             tertiaryText = Color(0xFFAEAEB2),
-            elevatedCard = AppleGroupedLight,
-            secondaryCard = AppleSurfaceSecondaryLight,
-            accentRed = AppleRedLight,
+            elevatedCard = KalenderGroupedLight,
+            secondaryCard = KalenderSurfaceSecondaryLight,
+            accentRed = KalenderRedLight,
             bottomBarBackground = Color(0xFFF9F9FB),
             isDark = false
         )

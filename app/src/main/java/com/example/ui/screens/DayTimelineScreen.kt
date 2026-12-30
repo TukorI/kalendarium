@@ -179,7 +179,7 @@ fun DayTimelineScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Week Strip Header (Apple Calendar style)
+        // Week Strip Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()

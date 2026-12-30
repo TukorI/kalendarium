@@ -15,13 +15,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.LocalCafe
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.DropdownMenu
@@ -45,7 +41,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -64,7 +59,6 @@ fun SettingsAndFossSheet(
     onDefaultDurationChange: (Int) -> Unit
 ) {
     val ext = LocalKalenderColors.current
-    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showThemeMenu by remember { mutableStateOf(false) }
     var showDurationMenu by remember { mutableStateOf(false) }
@@ -279,51 +273,6 @@ fun SettingsAndFossSheet(
                     title = "Freie Software (GPL-3.0-or-later)",
                     subtitle = "Offene Standards (CalDAV RFC 4791 & iCalendar RFC 5545), reproduzierbarer FOSS-Build ohne proprietäre Blobs."
                 )
-            }
-
-            Spacer(modifier = Modifier.height(22.dp))
-
-            SectionHeader("PROJEKT UNTERSTÜTZEN")
-            GroupedFormCard(modifier = Modifier.padding(horizontal = 16.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            runCatching {
-                                val intent = Intent(
-                                    Intent.ACTION_VIEW,
-                                    Uri.parse("https://buymeacoffee.com/tukori")
-                                )
-                                context.startActivity(intent)
-                            }
-                        }
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                        .testTag("settings_buymeacoffee_row"),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LocalCafe,
-                        contentDescription = null,
-                        tint = Color(0xFFFFD60A),
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Buy Me a Coffee", style = MaterialTheme.typography.titleSmall)
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Freiwillige Unterstützung · buymeacoffee.com/tukori",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = "Buy Me a Coffee im Browser öffnen",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
             }
             }
         }

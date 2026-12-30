@@ -35,6 +35,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -284,8 +285,9 @@ fun MonthViewScreen(
                                     .padding(top = 10.dp),
                                 contentAlignment = Alignment.Center
                             ) {
+                                val kwReferenceDate = if (firstDayMonday) weekFirstDate else weekFirstDate.plusDays(1)
                                 Text(
-                                    text = weekFirstDate.isoWeekNumber().toString(),
+                                    text = kwReferenceDate.isoWeekNumber().toString(),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = ext.tertiaryText
                                 )
@@ -347,6 +349,7 @@ fun MonthViewScreen(
                     style = MaterialTheme.typography.labelMedium,
                     color = ext.accentRed,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { onOpenDayTimeline(selectedDate) }
                         .padding(horizontal = 8.dp, vertical = 4.dp)

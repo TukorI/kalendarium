@@ -1,0 +1,6 @@
+- Initial release of Kalendarium (v1.0.0)
+- Year, Month (split & full grid), and 24-hour Day timeline views in dark and light themes
+- Full DAVx⁵ / Android system calendar support plus optional direct CalDAV sync over HTTPS
+- Local offline calendars, birthdays with automatic age calculation, ISO week numbers, and .ics import/export
+- Offline event extraction from selected text, shared content, and .ics files
+- 100% Open Source (GPL-3.0), tracker-free, no Google Play Services

@@ -54,8 +54,8 @@ import java.io.ByteArrayOutputStream
 import java.util.TimeZone
 import com.example.ui.CalendarViewMode
 import com.example.ui.CalendarViewModel
-import com.example.ui.components.AppleCalendarBottomBar
-import com.example.ui.components.AppleCalendarTopBar
+import com.example.ui.components.KalendariumBottomBar
+import com.example.ui.components.KalendariumTopBar
 import com.example.ui.screens.DayTimelineScreen
 import com.example.ui.screens.MonthViewScreen
 import com.example.ui.screens.YearViewScreen
@@ -271,7 +271,7 @@ fun KalenderApp(
             modifier = Modifier.fillMaxSize(),
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
-                AppleCalendarTopBar(
+                KalendariumTopBar(
                     viewMode = state.viewMode,
                     visibleMonth = state.visibleMonth,
                     visibleYear = state.visibleYear,
@@ -306,7 +306,7 @@ fun KalenderApp(
                 val isViewingToday = state.viewMode != CalendarViewMode.YEAR &&
                     state.selectedDate == today &&
                     state.visibleMonth == today.startOfMonth()
-                AppleCalendarBottomBar(
+                KalendariumBottomBar(
                     isViewingToday = isViewingToday,
                     onTodayClick = { viewModel.jumpToToday() },
                     onCalendarsClick = { showCalendarsSheet = true },

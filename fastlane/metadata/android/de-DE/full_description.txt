@@ -1,15 +1,11 @@
-Kalendarium ist eine zu 100 % quelloffene, trackerfreie Android-Kalender-App im minimalistischen Stil mit nativem Dunkelmodus, vollständiger DAVx⁵-Integration und direkter CalDAV-Unterstützung.
+Kalendarium ist eine zu 100 % quelloffene, trackerfreie Android-Kalender-App im klaren, minimalistischen Design mit nativem Dunkel- und Hellmodus, vollständiger DAVx⁵-Integration und direkter CalDAV-Unterstützung.
 
 Funktionen:
-- Jahres-, Monats- (Split-Ansicht & Vollbild) und Tages-/Zeitachsen-Ansicht
-- 100 % Open Source (GPL-3.0), ohne Google Play Services, ohne Firebase, ohne Tracker
-- Native DAVx⁵- & Systemkalender-Kompatibilität über Android CalendarContract (inkl. Lesen, Erstellen, Bearbeiten und Löschen)
-- Zusätzliche optionale direkte CalDAV-Synchronisation (Nextcloud, Radicale, Baïkal, Mailbox.org, Posteo, Fastmail)
-- Verschlüsselte Speicherung direkter Zugangsdaten über den Android Keystore
+- Jahres-, Monats- (Split-Ansicht & Vollbild) und 24-Stunden-Tagesansicht
+- 100 % Open Source (GPL-3.0-or-later), ohne Google Play Services, ohne Firebase, ohne Tracker
+- Native DAVx⁵- & Systemkalender-Kompatibilität über Android CalendarContract (Lesen, Erstellen, Bearbeiten und Löschen)
+- Optionale direkte CalDAV-Synchronisation über HTTPS (Nextcloud, Radicale, Baïkal, Mailbox.org, Posteo, Fastmail) inkl. Unterstützung für benutzerdefinierte CA-Zertifikate
+- Hardwaregestützte Verschlüsselung gespeicherter Zugangsdaten über den Android Keystore (AES-256-GCM)
 - Lokale Offline-Kalender sowie .ics-Import und -Export
-- Kalenderwochen (ISO-8601), anpassbarer Wochenstart und wiederkehrende Termine
-- Direkte Termin-Erkennung (100 % offline): Text mit Datum/Uhrzeit aus Browser oder E-Mail markieren ("Als Termin vorschlagen"), teilen oder .ics-Dateien direkt öffnen
-
-Unterstützen:
-https://buymeacoffee.com/tukori
-
+- Geburtstage mit automatischer Altersberechnung, ISO-8601-Kalenderwochen (KW), flexibler Wochenstart und wiederkehrende Termine
+- Direkte Offline-Terminerkennung: Text im Browser oder in E-Mails markieren („Als Termin vorschlagen“), teilen oder .ics-Dateien direkt öffnen

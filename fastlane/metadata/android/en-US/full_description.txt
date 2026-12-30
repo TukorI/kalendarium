@@ -1,0 +1,11 @@
+Kalendarium is a 100% open-source, tracker-free Android calendar app featuring a clean, minimalist dark and light design, native DAVx⁵ integration, and direct CalDAV synchronization.
+
+Features:
+- Year overview, Month view (split agenda and full-grid modes), and 24-hour Day timeline with overlap layout
+- 100% Open Source (GPL-3.0-or-later) with zero Google Play Services, zero Firebase, and zero trackers
+- Native DAVx⁵ and Android system calendar integration via CalendarContract (read, create, edit, and delete)
+- Optional direct CalDAV sync over strict HTTPS (Nextcloud, Radicale, Baïkal, Mailbox.org, Posteo, Fastmail) with support for user-installed CA certificates
+- Hardware-backed encryption for stored CalDAV credentials using Android Keystore (AES-256-GCM)
+- Local offline calendars plus .ics file import and export
+- Birthdays with automatic age calculation, ISO-8601 week numbers, customizable week start, and recurring events
+- 100% offline smart event extraction from selected text, share intents, and .ics files

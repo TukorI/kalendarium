@@ -98,7 +98,7 @@ fun EventEditorSheet(
     val ext = LocalKalenderColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val writableCalendars = remember(calendars) {
-        calendars.filter { !it.isReadOnly }.ifEmpty { calendars }
+        calendars.filter { !it.isReadOnly }
     }
 
     val isInitiallyBirthday = existingEvent?.isBirthday() == true || isBirthdayMode
@@ -678,11 +678,17 @@ fun EventEditorSheet(
             confirmButton = {
                 TextButton(onClick = {
                     val picked = CalTime(timeState.hour, timeState.minute)
-                    endTime = if (endDate == startDate && picked <= startTime) {
-                        val endMin = (startTime.hour * 60 + startTime.minute + defaultDurationMinutes).coerceAtMost(23 * 60 + 59)
-                        CalTime(endMin / 60, endMin % 60)
+                    if (endDate == startDate && picked <= startTime) {
+                        val totalEndMin = startTime.hour * 60 + startTime.minute + defaultDurationMinutes
+                        if (totalEndMin >= 24 * 60) {
+                            endDate = startDate.plusDays(1)
+                            val wrapped = totalEndMin - 24 * 60
+                            endTime = CalTime(wrapped / 60, wrapped % 60)
+                        } else {
+                            endTime = CalTime(totalEndMin / 60, totalEndMin % 60)
+                        }
                     } else {
-                        picked
+                        endTime = picked
                     }
                     showEndTimePicker = false
                 }) { Text("OK", color = ext.accentRed) }

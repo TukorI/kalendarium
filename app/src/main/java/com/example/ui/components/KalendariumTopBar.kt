@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,8 +16,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.CalendarViewMonth
+import androidx.compose.material.icons.rounded.EventNote
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +29,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,18 +44,8 @@ import com.example.domain.CalDate
 import com.example.ui.CalendarViewMode
 import com.example.ui.theme.LocalKalenderColors
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.material.icons.rounded.Cake
-import androidx.compose.material.icons.rounded.EventNote
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-
 @Composable
-fun AppleCalendarTopBar(
+fun KalendariumTopBar(
     viewMode: CalendarViewMode,
     visibleMonth: CalDate,
     visibleYear: Int,
@@ -74,7 +73,7 @@ fun AppleCalendarTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Left: iOS-style Red Back Navigation or Year Header
+            // Left: Back Navigation or Year Header
             when (viewMode) {
                 CalendarViewMode.YEAR -> {
                     Text(
@@ -134,7 +133,7 @@ fun AppleCalendarTopBar(
                 }
             }
 
-            // Right: Apple Calendar Toolbar Actions (Split toggle, Search, Add)
+            // Right: Toolbar Actions (Split toggle, Search, Add)
             Row(
                 verticalAlignment = Alignment.CenterVertically
             ) {

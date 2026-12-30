@@ -2,27 +2,27 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Apple Calendar Dark Mode Palette
-val AppleBlack = Color(0xFF000000)
-val AppleSurfaceDark = Color(0xFF1C1C1E)
-val AppleSurfaceSecondaryDark = Color(0xFF2C2C2E)
-val AppleSurfaceTertiaryDark = Color(0xFF3A3A3C)
-val AppleSeparatorDark = Color(0xFF38383A)
-val AppleLabelPrimaryDark = Color(0xFFFFFFFF)
-val AppleLabelSecondaryDark = Color(0xFF8E8E93)
-val AppleLabelTertiaryDark = Color(0xFF636366)
-val AppleRedDark = Color(0xFFFF453A)
+// Dark Mode Palette
+val KalenderBlack = Color(0xFF000000)
+val KalenderSurfaceDark = Color(0xFF1C1C1E)
+val KalenderSurfaceSecondaryDark = Color(0xFF2C2C2E)
+val KalenderSurfaceTertiaryDark = Color(0xFF3A3A3C)
+val KalenderSeparatorDark = Color(0xFF38383A)
+val KalenderLabelPrimaryDark = Color(0xFFFFFFFF)
+val KalenderLabelSecondaryDark = Color(0xFF8E8E93)
+val KalenderLabelTertiaryDark = Color(0xFF636366)
+val KalenderRedDark = Color(0xFFFF453A)
 
-// Apple Calendar Light Mode Palette
-val AppleWhite = Color(0xFFFFFFFF)
-val AppleGroupedLight = Color(0xFFF2F2F7)
-val AppleSurfaceSecondaryLight = Color(0xFFE5E5EA)
-val AppleSeparatorLight = Color(0xFFC6C6C8)
-val AppleLabelPrimaryLight = Color(0xFF000000)
-val AppleLabelSecondaryLight = Color(0xFF8E8E93)
-val AppleRedLight = Color(0xFFFF3B30)
+// Light Mode Palette
+val KalenderWhite = Color(0xFFFFFFFF)
+val KalenderGroupedLight = Color(0xFFF2F2F7)
+val KalenderSurfaceSecondaryLight = Color(0xFFE5E5EA)
+val KalenderSeparatorLight = Color(0xFFC6C6C8)
+val KalenderLabelPrimaryLight = Color(0xFF000000)
+val KalenderLabelSecondaryLight = Color(0xFF8E8E93)
+val KalenderRedLight = Color(0xFFFF3B30)
 
-// Apple Calendar Tag Colors (iOS System Palette)
+// Calendar Tag Palette
 enum class CalendarColorOption(
     val id: String,
     val labelDe: String,

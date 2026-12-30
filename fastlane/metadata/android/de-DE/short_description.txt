@@ -1,1 +1,1 @@
-Open-Source CalDAV-Kalender ohne Tracker im dunklen, klaren Design.
+Quelloffener CalDAV- & DAVx5-Kalender ohne Tracker im klaren Design.

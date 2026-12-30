@@ -251,7 +251,8 @@ class SystemCalendarDataSource(private val context: Context) {
             CalendarContract.Instances.EVENT_LOCATION,
             CalendarContract.Instances.DESCRIPTION,
             CalendarContract.Instances.ALL_DAY,
-            CalendarContract.Instances.RRULE
+            CalendarContract.Instances.RRULE,
+            CalendarContract.Instances.STATUS
         )
 
         val out = mutableListOf<UnifiedOccurrence>()
@@ -271,8 +272,14 @@ class SystemCalendarDataSource(private val context: Context) {
                 val descIdx = cursor.getColumnIndexOrThrow(CalendarContract.Instances.DESCRIPTION)
                 val allDayIdx = cursor.getColumnIndexOrThrow(CalendarContract.Instances.ALL_DAY)
                 val rruleIdx = cursor.getColumnIndexOrThrow(CalendarContract.Instances.RRULE)
+                val statusIdx = cursor.getColumnIndex(CalendarContract.Instances.STATUS)
 
                 while (cursor.moveToNext()) {
+                    if (statusIdx >= 0 && !cursor.isNull(statusIdx) &&
+                        cursor.getInt(statusIdx) == CalendarContract.Events.STATUS_CANCELED
+                    ) {
+                        continue
+                    }
                     val sysCalId = cursor.getLong(calIdIdx)
                     val cal = visibleCalMap[sysCalId] ?: continue
                     val sysEventId = cursor.getLong(eventIdIdx)

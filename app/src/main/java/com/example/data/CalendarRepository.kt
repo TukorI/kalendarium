@@ -74,10 +74,12 @@ class CalendarRepository(
             ?: throw IllegalStateException("Kalender nicht gefunden.")
         val existing = existingEventId?.let { dao.getEventById(it) }
         val movedCalendar = existing != null && existing.calendarId != calendarId
-        val targetIsCalDav = targetCalendar.accountId != null && !targetCalendar.calDavUrl.isNullOrBlank()
+        val targetAccountId = targetCalendar.accountId
+        val targetCalDavUrl = targetCalendar.calDavUrl?.takeIf { it.isNotBlank() }
+        val targetIsCalDav = targetAccountId != null && targetCalDavUrl != null
 
         // If event moved away from an old CalDAV calendar, delete the old remote copy
-        if (movedCalendar && existing != null && !existing.calDavHref.isNullOrBlank()) {
+        if (movedCalendar && !existing.calDavHref.isNullOrBlank()) {
             val oldCal = dao.getCalendarById(existing.calendarId)
             if (oldCal?.accountId != null) {
                 runCatching {
@@ -100,8 +102,8 @@ class CalendarRepository(
         val safeUidSegment = sanitizeUidForHref(uid)
         val newCalDavHref = when {
             !targetIsCalDav -> null
-            existing == null || movedCalendar -> "${targetCalendar.calDavUrl!!.trimEnd('/')}/$safeUidSegment.ics"
-            else -> existing.calDavHref ?: "${targetCalendar.calDavUrl!!.trimEnd('/')}/$safeUidSegment.ics"
+            existing == null || movedCalendar -> "${targetCalDavUrl.trimEnd('/')}/$safeUidSegment.ics"
+            else -> existing.calDavHref ?: "${targetCalDavUrl.trimEnd('/')}/$safeUidSegment.ics"
         }
 
         val updated = if (existing == null || movedCalendar) {
@@ -142,15 +144,15 @@ class CalendarRepository(
         }
 
         val savedId = dao.insertEvent(updated)
-        val persisted = updated.copy(id = if (existing != null) existing.id else savedId)
+        val persisted = updated.copy(id = existing?.id ?: savedId)
 
-        if (targetIsCalDav) {
+        if (targetAccountId != null && targetCalDavUrl != null) {
             runCatching {
-                val account = dao.getAccountById(targetCalendar.accountId!!)
+                val account = dao.getAccountById(targetAccountId)
                 if (account != null) {
                     val password = CredentialCipher.decrypt(account.encryptedPassword)
                     val targetHref = persisted.calDavHref
-                        ?: "${targetCalendar.calDavUrl!!.trimEnd('/')}/${sanitizeUidForHref(persisted.uid)}.ics"
+                        ?: "${targetCalDavUrl.trimEnd('/')}/${sanitizeUidForHref(persisted.uid)}.ics"
                     val ics = ICalendarCodec.serializeEvent(persisted)
                     val (href, newEtag) = calDavClient.putEvent(
                         targetEventUrl = targetHref,
@@ -175,20 +177,21 @@ class CalendarRepository(
     suspend fun deleteEvent(eventId: Long): Result<Unit> = runCatching {
         val event = dao.getEventById(eventId) ?: return@runCatching
         val calendar = dao.getCalendarById(event.calendarId)
-        val isCalDav = calendar?.accountId != null && !event.calDavHref.isNullOrBlank()
+        val accountId = calendar?.accountId
+        val remoteHref = event.calDavHref?.takeIf { it.isNotBlank() }
 
-        if (!isCalDav || event.pendingSyncAction == SyncAction.CREATE) {
+        if (accountId == null || remoteHref == null || event.pendingSyncAction == SyncAction.CREATE) {
             dao.deleteEventById(eventId)
             return@runCatching
         }
 
         dao.updateEvent(event.copy(pendingSyncAction = SyncAction.DELETE))
         runCatching {
-            val account = dao.getAccountById(calendar!!.accountId!!)
+            val account = dao.getAccountById(accountId)
             if (account != null) {
                 val password = CredentialCipher.decrypt(account.encryptedPassword)
                 calDavClient.deleteEvent(
-                    targetEventUrl = event.calDavHref!!,
+                    targetEventUrl = remoteHref,
                     etag = event.etag,
                     username = account.username,
                     password = password,

@@ -1,0 +1,6 @@
+- Erstveröffentlichung von Kalendarium (v1.0.0)
+- Jahres-, Monats- (Split- & Vollansicht) und 24h-Tagesansicht im Dunkel- & Hellmodus
+- Vollständige DAVx⁵-/Systemkalender-Integration sowie optionale direkte CalDAV-Synchronisation über HTTPS
+- Lokale Offline-Kalender, Geburtstage mit Altersberechnung, ISO-Kalenderwochen sowie .ics-Import & -Export
+- Offline-Terminerkennung aus markiertem Text, Teilen-Menü und .ics-Dateien
+- 100 % Open Source (GPL-3.0), trackerfrei und ohne Google Play Services
