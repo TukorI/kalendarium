@@ -180,7 +180,7 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
             }
             CalendarViewMode.DAY -> {
                 val weekStart = nav.selectedDate.startOfWeek(prefs.firstDayMonday)
-                weekStart to weekStart.plusDays(6)
+                weekStart.plusDays(-7) to weekStart.plusDays(13)
             }
             CalendarViewMode.YEAR -> {
                 nav.selectedDate to nav.selectedDate

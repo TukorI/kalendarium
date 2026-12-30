@@ -1,7 +1,18 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,10 +33,10 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.EventNote
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.FilledTonalButton
@@ -36,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,6 +58,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -58,8 +73,11 @@ import com.example.domain.RecurrenceFrequency
 import com.example.domain.UnifiedEvent
 import com.example.domain.UnifiedOccurrence
 import com.example.domain.formatDisplayTitle
+import com.example.ui.components.KalendariumMotion
+import com.example.ui.components.pressScale
 import com.example.ui.theme.LocalKalenderColors
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlin.math.abs
 
 private const val MONTH_PAGER_ORIGIN = 1000
 private const val MONTH_PAGER_COUNT = 2000
@@ -82,6 +100,7 @@ fun MonthViewScreen(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalKalenderColors.current
+    val haptics = LocalHapticFeedback.current
     val today = CalDate.today()
     val anchorMonth = remember { today.startOfMonth() }
     val occurrencesByDate = remember(occurrences) { occurrences.groupBy { it.occurrenceDate } }
@@ -102,7 +121,17 @@ fun MonthViewScreen(
 
     LaunchedEffect(targetPageForVisible) {
         if (!pagerState.isScrollInProgress && pagerState.currentPage != targetPageForVisible) {
-            runCatching { pagerState.scrollToPage(targetPageForVisible) }
+            val distance = abs(pagerState.currentPage - targetPageForVisible)
+            runCatching {
+                if (distance <= 2) {
+                    pagerState.animateScrollToPage(
+                        page = targetPageForVisible,
+                        animationSpec = KalendariumMotion.gentleSpring()
+                    )
+                } else {
+                    pagerState.scrollToPage(targetPageForVisible)
+                }
+            }
         }
     }
 
@@ -169,7 +198,7 @@ fun MonthViewScreen(
             }
         }
 
-        // Month Title + Navigation Arrows
+        // Month Title + Navigation Arrows with directional flow
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -177,13 +206,32 @@ fun MonthViewScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = visibleMonth.monthNameFull(),
-                style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            AnimatedContent(
+                targetState = visibleMonth,
+                transitionSpec = {
+                    val forward = (targetState.year * 12 + targetState.month) >=
+                        (initialState.year * 12 + initialState.month)
+                    val dir = if (forward) 1 else -1
+                    (slideInHorizontally(
+                        animationSpec = KalendariumMotion.snappySpring(),
+                        initialOffsetX = { dir * (it / 4) }
+                    ) + fadeIn(tween(KalendariumMotion.FAST_MS))) togetherWith
+                        (slideOutHorizontally(
+                            animationSpec = tween(KalendariumMotion.FAST_MS),
+                            targetOffsetX = { -dir * (it / 4) }
+                        ) + fadeOut(tween(110)))
+                },
+                modifier = Modifier.weight(1f),
+                label = "month_title"
+            ) { month ->
+                Text(
+                    text = month.monthNameFull(),
+                    style = MaterialTheme.typography.displaySmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = { onShiftMonth(-1) },
@@ -247,8 +295,10 @@ fun MonthViewScreen(
         // Calendar Grid with Horizontal Pager for smooth swiping between months
         HorizontalPager(
             state = pagerState,
+            beyondViewportPageCount = 1,
             modifier = Modifier
                 .fillMaxWidth()
+                .animateContentSize(animationSpec = KalendariumMotion.gentleSpring())
                 .then(if (!splitMode) Modifier.weight(1f) else Modifier)
         ) { page ->
             val pageMonth = anchorMonth.plusMonths(page - MONTH_PAGER_ORIGIN)
@@ -309,6 +359,7 @@ fun MonthViewScreen(
                                 splitMode = splitMode,
                                 dayOccurrences = dayEvents,
                                 onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     if (isSelected && isInCurrentMonth) {
                                         onOpenDayTimeline(cellDate)
                                     } else {
@@ -324,9 +375,8 @@ fun MonthViewScreen(
             }
         }
 
-        // Split Mode: Day Agenda List directly below the month grid
+        // Split Mode: Smoothly transitioning Day Agenda List directly below the month grid
         if (splitMode) {
-            val selectedDayEvents = occurrencesByDate[selectedDate].orEmpty()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -335,15 +385,31 @@ fun MonthViewScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = selectedDate.formatGermanFull(),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (selectedDate == today) ext.accentRed else MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                AnimatedContent(
+                    targetState = selectedDate,
+                    transitionSpec = {
+                        val dir = if (targetState >= initialState) 1 else -1
+                        (slideInHorizontally(
+                            animationSpec = KalendariumMotion.snappySpring(),
+                            initialOffsetX = { dir * (it / 6) }
+                        ) + fadeIn(tween(KalendariumMotion.FAST_MS))) togetherWith
+                            (slideOutHorizontally(
+                                animationSpec = tween(120),
+                                targetOffsetX = { -dir * (it / 6) }
+                            ) + fadeOut(tween(100)))
+                    },
+                    modifier = Modifier.weight(1f),
+                    label = "agenda_date_header"
+                ) { date ->
+                    Text(
+                        text = date.formatGermanFull(),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (date == today) ext.accentRed else MaterialTheme.colorScheme.onBackground,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Text(
                     text = "Tagesansicht →",
                     style = MaterialTheme.typography.labelMedium,
@@ -358,57 +424,79 @@ fun MonthViewScreen(
             }
             HorizontalDivider(thickness = 0.5.dp, color = ext.separator)
 
-            if (selectedDayEvents.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .padding(16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Rounded.EventNote,
-                            contentDescription = null,
-                            tint = ext.tertiaryText,
-                            modifier = Modifier.size(32.dp)
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Keine Termine",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        FilledTonalButton(
-                            onClick = onAddEventForSelectedDay,
-                            modifier = Modifier.testTag("empty_day_add_button")
-                        ) {
+            AnimatedContent(
+                targetState = selectedDate,
+                transitionSpec = {
+                    val dir = if (targetState >= initialState) 1 else -1
+                    (slideInHorizontally(
+                        animationSpec = KalendariumMotion.gentleSpring(),
+                        initialOffsetX = { dir * (it / 8) }
+                    ) + fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(
+                            animationSpec = tween(150),
+                            targetOffsetX = { -dir * (it / 8) }
+                        ) + fadeOut(tween(120)))
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                label = "agenda_day_content"
+            ) { activeDate ->
+                val dayEvents = occurrencesByDate[activeDate].orEmpty()
+                if (dayEvents.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(
-                                imageVector = Icons.Rounded.Add,
+                                imageVector = Icons.AutoMirrored.Rounded.EventNote,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                tint = ext.tertiaryText,
+                                modifier = Modifier.size(32.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Termin erstellen")
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Keine Termine",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            FilledTonalButton(
+                                onClick = onAddEventForSelectedDay,
+                                modifier = Modifier.testTag("empty_day_add_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Termin erstellen")
+                            }
                         }
                     }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentPadding = PaddingValues(vertical = 8.dp)
-                ) {
-                    itemsIndexed(
-                        items = selectedDayEvents,
-                        key = { idx, it -> "${it.event.id}_${it.occurrenceDate.toIsoString()}_${it.startMillis}_$idx" }
-                    ) { _, occ ->
-                        AgendaEventRow(
-                            occurrence = occ,
-                            onClick = { onEventClick(occ.event) }
-                        )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(vertical = 8.dp)
+                    ) {
+                        itemsIndexed(
+                            items = dayEvents,
+                            key = { idx, it -> "${it.event.id}_${it.occurrenceDate.toIsoString()}_${it.startMillis}_$idx" }
+                        ) { _, occ ->
+                            AgendaEventRow(
+                                occurrence = occ,
+                                onClick = { onEventClick(occ.event) },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = tween(200),
+                                    placementSpec = KalendariumMotion.snappySpring(),
+                                    fadeOutSpec = tween(150)
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -434,13 +522,27 @@ private fun MonthDayCell(
         showSelectedCircle -> MaterialTheme.colorScheme.onBackground
         else -> Color.Transparent
     }
-    val textColor = when {
-        !isInCurrentMonth -> ext.tertiaryText
-        showSelectedCircle && isToday -> Color.White
-        showSelectedCircle -> MaterialTheme.colorScheme.background
-        isToday -> ext.accentRed
-        else -> MaterialTheme.colorScheme.onBackground
-    }
+    val animatedCircleColor by animateColorAsState(
+        targetValue = circleColor,
+        animationSpec = tween(KalendariumMotion.FAST_MS),
+        label = "day_circle_color"
+    )
+    val circleScale by animateFloatAsState(
+        targetValue = if (showSelectedCircle) 1f else 0.72f,
+        animationSpec = KalendariumMotion.tactileSpring(),
+        label = "day_circle_scale"
+    )
+    val textColor by animateColorAsState(
+        targetValue = when {
+            !isInCurrentMonth -> ext.tertiaryText
+            showSelectedCircle && isToday -> Color.White
+            showSelectedCircle -> MaterialTheme.colorScheme.background
+            isToday -> ext.accentRed
+            else -> MaterialTheme.colorScheme.onBackground
+        },
+        animationSpec = tween(KalendariumMotion.FAST_MS),
+        label = "day_text_color"
+    )
 
     Column(
         modifier = modifier
@@ -451,11 +553,18 @@ private fun MonthDayCell(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier
-                .size(28.dp)
-                .background(circleColor, CircleShape),
+            modifier = Modifier.size(28.dp),
             contentAlignment = Alignment.Center
         ) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        scaleX = circleScale
+                        scaleY = circleScale
+                    }
+                    .background(animatedCircleColor, CircleShape)
+            )
             Text(
                 text = date.day.toString(),
                 style = MaterialTheme.typography.bodyMedium,
@@ -526,77 +635,85 @@ fun AgendaEventRow(
     val calColor = Color(occurrence.calendarColorHex)
     val startTime = CalTime.fromEpochMillis(occurrence.startMillis).format24h()
     val endTime = CalTime.fromEpochMillis(occurrence.endMillis).format24h()
+    val interaction = remember { MutableInteractionSource() }
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-            .testTag("agenda_event_${occurrence.event.id}"),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
+    Column(modifier = modifier) {
+        Row(
             modifier = Modifier
-                .width(4.dp)
-                .height(38.dp)
-                .background(calColor, RoundedCornerShape(2.dp))
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = occurrence.formatDisplayTitle(),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
+                .fillMaxWidth()
+                .pressScale(interaction, pressedScale = 0.985f)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = ripple(),
+                    onClick = onClick
                 )
-                if (RecurrenceFrequency.fromRRule(occurrence.event.recurrenceRule) != RecurrenceFrequency.NONE) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Icon(
-                        imageVector = Icons.Rounded.Repeat,
-                        contentDescription = "Wiederkehrend",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .testTag("agenda_event_${occurrence.event.id}"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(38.dp)
+                    .background(calColor, RoundedCornerShape(2.dp))
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = occurrence.formatDisplayTitle(),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (RecurrenceFrequency.fromRRule(occurrence.event.recurrenceRule) != RecurrenceFrequency.NONE) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.Repeat,
+                            contentDescription = "Wiederkehrend",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+                if (occurrence.event.location.isNotBlank()) {
+                    Text(
+                        text = occurrence.event.location,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            if (occurrence.event.location.isNotBlank()) {
-                Text(
-                    text = occurrence.event.location,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                if (occurrence.event.isAllDay) {
+                    Text(
+                        text = "Ganztägig",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Text(
+                        text = startTime,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = endTime,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ext.tertiaryText
+                    )
+                }
             }
         }
-        Spacer(modifier = Modifier.width(10.dp))
-        Column(horizontalAlignment = Alignment.End) {
-            if (occurrence.event.isAllDay) {
-                Text(
-                    text = "Ganztägig",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                Text(
-                    text = startTime,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = endTime,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ext.tertiaryText
-                )
-            }
-        }
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = ext.separator.copy(alpha = 0.5f),
+            modifier = Modifier.padding(start = 32.dp)
+        )
     }
-    HorizontalDivider(
-        thickness = 0.5.dp,
-        color = ext.separator.copy(alpha = 0.5f),
-        modifier = Modifier.padding(start = 32.dp)
-    )
 }

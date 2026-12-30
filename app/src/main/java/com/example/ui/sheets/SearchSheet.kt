@@ -1,7 +1,9 @@
 package com.example.ui.sheets
 
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +49,8 @@ import com.example.domain.CalDate
 import com.example.domain.CalTime
 import com.example.domain.UnifiedCalendar
 import com.example.domain.UnifiedEvent
+import com.example.ui.components.KalendariumMotion
+import com.example.ui.components.pressScale
 import com.example.ui.theme.LocalKalenderColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -178,42 +183,56 @@ fun SearchSheet(
                         val date = CalDate.fromEpochMillis(ev.startMillis)
                         val time = CalTime.fromEpochMillis(ev.startMillis)
                         val color = Color(calMap[ev.unifiedCalendarId]?.colorHex ?: 0xFF0A84FF)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onEventClick(ev) }
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(4.dp)
-                                    .height(34.dp)
-                                    .background(color, RoundedCornerShape(2.dp))
+                        val interaction = remember { MutableInteractionSource() }
+                        Column(
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = tween(180),
+                                placementSpec = KalendariumMotion.snappySpring(),
+                                fadeOutSpec = tween(140)
                             )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = ev.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .pressScale(interaction, pressedScale = 0.985f)
+                                    .clickable(
+                                        interactionSource = interaction,
+                                        indication = ripple(),
+                                        onClick = { onEventClick(ev) }
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(4.dp)
+                                        .height(34.dp)
+                                        .background(color, RoundedCornerShape(2.dp))
                                 )
-                                Text(
-                                    text = buildString {
-                                        append(date.formatGermanFull())
-                                        if (!ev.isAllDay) append(" · ${time.format24h()} Uhr")
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = ev.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append(date.formatGermanFull())
+                                            if (!ev.isAllDay) append(" · ${time.format24h()} Uhr")
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = ext.separator.copy(alpha = 0.5f),
+                                modifier = Modifier.padding(start = 32.dp)
+                            )
                         }
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = ext.separator.copy(alpha = 0.5f),
-                            modifier = Modifier.padding(start = 32.dp)
-                        )
                     }
                 }
             }

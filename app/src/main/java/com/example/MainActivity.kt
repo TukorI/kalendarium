@@ -15,8 +15,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -55,6 +58,7 @@ import java.util.TimeZone
 import com.example.ui.CalendarViewMode
 import com.example.ui.CalendarViewModel
 import com.example.ui.components.KalendariumBottomBar
+import com.example.ui.components.KalendariumMotion
 import com.example.ui.components.KalendariumTopBar
 import com.example.ui.screens.DayTimelineScreen
 import com.example.ui.screens.MonthViewScreen
@@ -321,7 +325,28 @@ fun KalenderApp(
             ) {
                 AnimatedContent(
                     targetState = state.viewMode,
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    transitionSpec = {
+                        val drillingIn = targetState.ordinal > initialState.ordinal
+                        if (drillingIn) {
+                            (scaleIn(
+                                initialScale = 0.94f,
+                                animationSpec = KalendariumMotion.gentleSpring()
+                            ) + fadeIn(tween(KalendariumMotion.STANDARD_MS))) togetherWith
+                                (scaleOut(
+                                    targetScale = 1.05f,
+                                    animationSpec = tween(180)
+                                ) + fadeOut(tween(150)))
+                        } else {
+                            (scaleIn(
+                                initialScale = 1.05f,
+                                animationSpec = KalendariumMotion.gentleSpring()
+                            ) + fadeIn(tween(KalendariumMotion.STANDARD_MS))) togetherWith
+                                (scaleOut(
+                                    targetScale = 0.94f,
+                                    animationSpec = tween(180)
+                                ) + fadeOut(tween(150)))
+                        }
+                    },
                     label = "calendar_view_mode"
                 ) { mode ->
                     when (mode) {

@@ -1,7 +1,24 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,6 +32,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,17 +48,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import kotlinx.coroutines.delay
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,10 +76,17 @@ import com.example.domain.CalTime
 import com.example.domain.UnifiedEvent
 import com.example.domain.UnifiedOccurrence
 import com.example.domain.formatDisplayTitle
+import com.example.ui.components.KalendariumMotion
+import com.example.ui.components.pressScale
 import com.example.ui.theme.LocalKalenderColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.util.Locale
+import kotlin.math.abs
 
 private val HOUR_HEIGHT: Dp = 64.dp
+private const val DAY_PAGER_ORIGIN = 5000
+private const val DAY_PAGER_COUNT = 10000
 
 data class TimedBlockLayout(
     val occurrence: UnifiedOccurrence,
@@ -145,22 +177,19 @@ fun DayTimelineScreen(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalKalenderColors.current
+    val haptics = LocalHapticFeedback.current
     val today = CalDate.today()
+    val anchorDate = remember { today }
     val weekStart = selectedDate.startOfWeek(firstDayMonday)
     val weekDays = (0 until 7).map { weekStart.plusDays(it) }
 
-    val dayOccurrences = remember(occurrences, selectedDate) {
-        occurrences.filter { it.occurrenceDate == selectedDate }
+    val occurrencesByDate = remember(occurrences) {
+        occurrences.groupBy { it.occurrenceDate }
     }
-    val allDayEvents = remember(dayOccurrences) {
-        dayOccurrences.filter { it.event.isAllDay }
+    val allDayEvents = remember(occurrencesByDate, selectedDate) {
+        occurrencesByDate[selectedDate].orEmpty().filter { it.event.isAllDay }
     }
-    val timedEvents = remember(dayOccurrences) {
-        dayOccurrences.filter { !it.event.isAllDay }
-    }
-    val timedLayouts = remember(selectedDate, timedEvents) {
-        layoutDayTimedOccurrences(selectedDate, timedEvents)
-    }
+
     val nowTime by produceState(initialValue = CalTime.fromEpochMillis(System.currentTimeMillis())) {
         while (true) {
             value = CalTime.fromEpochMillis(System.currentTimeMillis())
@@ -168,11 +197,52 @@ fun DayTimelineScreen(
         }
     }
 
-    val scrollState = rememberScrollState()
-    val initialScrollPx = with(LocalDensity.current) { (7 * HOUR_HEIGHT).roundToPx() }
-    LaunchedEffect(Unit) {
-        scrollState.scrollTo(initialScrollPx)
+    val targetPage = (DAY_PAGER_ORIGIN + anchorDate.daysUntil(selectedDate))
+        .coerceIn(0, DAY_PAGER_COUNT - 1)
+    val pagerState = rememberPagerState(
+        initialPage = targetPage,
+        pageCount = { DAY_PAGER_COUNT }
+    )
+    val currentSelectedDate by rememberUpdatedState(selectedDate)
+    val currentOnSelectDate by rememberUpdatedState(onSelectDate)
+
+    LaunchedEffect(targetPage) {
+        if (!pagerState.isScrollInProgress && pagerState.currentPage != targetPage) {
+            val distance = abs(pagerState.currentPage - targetPage)
+            runCatching {
+                if (distance <= 7) {
+                    pagerState.animateScrollToPage(
+                        page = targetPage,
+                        animationSpec = KalendariumMotion.gentleSpring()
+                    )
+                } else {
+                    pagerState.scrollToPage(targetPage)
+                }
+            }
+        }
     }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { settled ->
+                val targetDate = anchorDate.plusDays(settled - DAY_PAGER_ORIGIN)
+                if (targetDate != currentSelectedDate) {
+                    currentOnSelectDate(targetDate)
+                }
+            }
+    }
+
+    val density = LocalDensity.current
+    val defaultScrollPx = remember(density, today, selectedDate) {
+        val targetHour = if (selectedDate == today) {
+            (nowTime.hour - 1).coerceIn(6, 17)
+        } else {
+            7
+        }
+        with(density) { (targetHour * HOUR_HEIGHT).roundToPx() }
+    }
+    val sharedScrollPx = remember { mutableIntStateOf(defaultScrollPx) }
 
     Column(
         modifier = modifier
@@ -204,12 +274,40 @@ fun DayTimelineScreen(
                     val isToday = day == today
                     val isSelected = day == selectedDate
                     val dayInitial = CalDate.GERMAN_WEEKDAYS_INITIAL[day.dayOfWeekIso() - 1]
+                    val circleScale by animateFloatAsState(
+                        targetValue = if (isSelected) 1f else 0.72f,
+                        animationSpec = KalendariumMotion.tactileSpring(),
+                        label = "week_strip_scale"
+                    )
+                    val circleBg by animateColorAsState(
+                        targetValue = when {
+                            isToday && isSelected -> ext.accentRed
+                            isSelected -> MaterialTheme.colorScheme.onBackground
+                            else -> Color.Transparent
+                        },
+                        animationSpec = tween(KalendariumMotion.FAST_MS),
+                        label = "week_strip_bg"
+                    )
+                    val dayTextColor by animateColorAsState(
+                        targetValue = when {
+                            isToday && isSelected -> Color.White
+                            isSelected -> MaterialTheme.colorScheme.background
+                            isToday -> ext.accentRed
+                            else -> MaterialTheme.colorScheme.onBackground
+                        },
+                        animationSpec = tween(KalendariumMotion.FAST_MS),
+                        label = "week_strip_text"
+                    )
+
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable { onSelectDate(day) }
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectDate(day)
+                            }
                             .padding(horizontal = 4.dp, vertical = 4.dp)
                             .testTag("week_strip_day_${day.toIsoString()}")
                     ) {
@@ -220,28 +318,23 @@ fun DayTimelineScreen(
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .background(
-                                    color = when {
-                                        isToday && isSelected -> ext.accentRed
-                                        isSelected -> MaterialTheme.colorScheme.onBackground
-                                        else -> Color.Transparent
-                                    },
-                                    shape = CircleShape
-                                ),
+                            modifier = Modifier.size(30.dp),
                             contentAlignment = Alignment.Center
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .graphicsLayer {
+                                        scaleX = circleScale
+                                        scaleY = circleScale
+                                    }
+                                    .background(circleBg, CircleShape)
+                            )
                             Text(
                                 text = day.day.toString(),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Medium,
-                                color = when {
-                                    isToday && isSelected -> Color.White
-                                    isSelected -> MaterialTheme.colorScheme.background
-                                    isToday -> ext.accentRed
-                                    else -> MaterialTheme.colorScheme.onBackground
-                                }
+                                color = dayTextColor
                             )
                         }
                     }
@@ -259,169 +352,85 @@ fun DayTimelineScreen(
             }
         }
 
-        // Full German Date Banner
-        Text(
-            text = selectedDate.formatGermanFull(),
-            style = MaterialTheme.typography.titleMedium,
-            color = if (selectedDate == today) ext.accentRed else MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-        )
+        // Full German Date Banner with directional slide
+        AnimatedContent(
+            targetState = selectedDate,
+            transitionSpec = {
+                val dir = if (targetState >= initialState) 1 else -1
+                (slideInHorizontally(
+                    animationSpec = KalendariumMotion.snappySpring(),
+                    initialOffsetX = { dir * (it / 5) }
+                ) + fadeIn(tween(KalendariumMotion.FAST_MS))) togetherWith
+                    (slideOutHorizontally(
+                        animationSpec = tween(120),
+                        targetOffsetX = { -dir * (it / 5) }
+                    ) + fadeOut(tween(100)))
+            },
+            label = "day_date_banner"
+        ) { activeDate ->
+            Text(
+                text = activeDate.formatGermanFull(),
+                style = MaterialTheme.typography.titleMedium,
+                color = if (activeDate == today) ext.accentRed else MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+        }
         HorizontalDivider(thickness = 0.5.dp, color = ext.separator)
 
-        // All-day sticky strip
-        if (allDayEvents.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(ext.elevatedCard.copy(alpha = 0.65f))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Ganztägig",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.width(56.dp)
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    allDayEvents.forEach { occ ->
-                        val color = Color(occ.calendarColorHex)
-                        Surface(
-                            color = color.copy(alpha = 0.22f),
-                            shape = RoundedCornerShape(6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onEventClick(occ.event) }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(3.dp)
-                                        .height(14.dp)
-                                        .background(color, RoundedCornerShape(2.dp))
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = occ.formatDisplayTitle(),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = color,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            HorizontalDivider(thickness = 0.5.dp, color = ext.separator)
-        }
-
-        // 24-Hour Timeline
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(scrollState)
+        // All-day sticky strip with smooth expand/collapse
+        AnimatedVisibility(
+            visible = allDayEvents.isNotEmpty(),
+            enter = expandVertically(KalendariumMotion.gentleSpring()) + fadeIn(tween(180)),
+            exit = shrinkVertically(KalendariumMotion.gentleSpring()) + fadeOut(tween(140))
         ) {
-            val totalHeight = 24 * HOUR_HEIGHT
-            val timelineLeftMargin = 58.dp
-            val timelineTotalWidth = (maxWidth - timelineLeftMargin - 8.dp).coerceAtLeast(100.dp)
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(totalHeight)
-            ) {
-                // Hour Grid Lines + Labels
-                for (hour in 0 until 24) {
-                    val yOffset = hour * HOUR_HEIGHT
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .offset(y = yOffset)
-                            .height(HOUR_HEIGHT)
-                            .clickable { onEmptyHourClick(hour) },
-                        verticalAlignment = Alignment.Top
+            Column {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(ext.elevatedCard.copy(alpha = 0.65f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Ganztägig",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.width(56.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            text = String.format(Locale.GERMANY, "%02d:00", hour),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .width(timelineLeftMargin)
-                                .padding(start = 10.dp, top = 2.dp)
-                        )
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = ext.separator.copy(alpha = 0.7f),
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(top = 8.dp, end = 8.dp)
-                        )
-                    }
-                }
-
-                // Timed Event Blocks (with overlap columns + multi-day clamping)
-                timedLayouts.forEach { block ->
-                    val occ = block.occurrence
-                    val colGap = 3.dp
-                    val colWidth = (timelineTotalWidth - colGap * (block.columnCount - 1)) / block.columnCount
-                    val xOffset = timelineLeftMargin + block.columnIndex * (colWidth + colGap)
-                    val topOffset = (block.startMinutes / 60f) * HOUR_HEIGHT + 8.dp
-                    val blockHeight = ((block.durationMinutes / 60f) * HOUR_HEIGHT).coerceAtLeast(28.dp)
-                    val color = Color(occ.calendarColorHex)
-                    val startTime = CalTime.fromEpochMillis(occ.startMillis)
-                    val endTime = CalTime.fromEpochMillis(occ.endMillis)
-
-                    Surface(
-                        color = color.copy(alpha = 0.22f),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier
-                            .offset(x = xOffset, y = topOffset)
-                            .width(colWidth)
-                            .height(blockHeight)
-                            .clickable { onEventClick(occ.event) }
-                            .testTag("timeline_event_${occ.event.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
+                        allDayEvents.forEach { occ ->
+                            val color = Color(occ.calendarColorHex)
+                            val interaction = remember { MutableInteractionSource() }
+                            Surface(
+                                color = color.copy(alpha = 0.22f),
+                                shape = RoundedCornerShape(6.dp),
                                 modifier = Modifier
-                                    .width(4.dp)
-                                    .height(blockHeight)
-                                    .background(color)
-                            )
-                            Column(
-                                modifier = Modifier
-                                    .padding(horizontal = 6.dp, vertical = 4.dp)
-                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .pressScale(interaction, pressedScale = 0.98f)
+                                    .clickable(
+                                        interactionSource = interaction,
+                                        indication = ripple(),
+                                        onClick = { onEventClick(occ.event) }
+                                    )
                             ) {
-                                Text(
-                                    text = occ.formatDisplayTitle(),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = color,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (block.durationMinutes >= 40) {
-                                    val sub = buildString {
-                                        append("${startTime.format24h()} – ${endTime.format24h()}")
-                                        if (occ.event.location.isNotBlank()) {
-                                            append(" · ${occ.event.location}")
-                                        }
-                                    }
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .height(14.dp)
+                                            .background(color, RoundedCornerShape(2.dp))
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = sub,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
+                                        text = occ.formatDisplayTitle(),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = color,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -430,28 +439,203 @@ fun DayTimelineScreen(
                         }
                     }
                 }
+                HorizontalDivider(thickness = 0.5.dp, color = ext.separator)
+            }
+        }
 
-                // Current Time Red Indicator Line (if viewing Today)
-                if (selectedDate == today) {
-                    val nowMinutes = nowTime.hour * 60 + nowTime.minute
-                    val nowOffset = (nowMinutes / 60f) * HOUR_HEIGHT + 8.dp
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .offset(x = timelineLeftMargin - 5.dp, y = nowOffset - 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
+        // Swipeable 24-Hour Timeline Pager
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 1,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) { page ->
+            val pageDate = anchorDate.plusDays(page - DAY_PAGER_ORIGIN)
+            val pageTimedEvents = remember(occurrencesByDate, pageDate) {
+                occurrencesByDate[pageDate].orEmpty().filter { !it.event.isAllDay }
+            }
+            val timedLayouts = remember(pageDate, pageTimedEvents) {
+                layoutDayTimedOccurrences(pageDate, pageTimedEvents)
+            }
+            val pageScrollState = rememberScrollState(initial = sharedScrollPx.intValue)
+
+            LaunchedEffect(pageScrollState, pagerState.settledPage) {
+                if (pagerState.settledPage == page) {
+                    snapshotFlow { pageScrollState.value }
+                        .collect { pos -> sharedScrollPx.intValue = pos }
+                }
+            }
+
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(pageScrollState)
+            ) {
+                val totalHeight = 24 * HOUR_HEIGHT
+                val timelineLeftMargin = 58.dp
+                val timelineTotalWidth = (maxWidth - timelineLeftMargin - 8.dp).coerceAtLeast(100.dp)
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(totalHeight)
+                ) {
+                    // Hour Grid Lines + Labels
+                    for (hour in 0 until 24) {
+                        val yOffset = hour * HOUR_HEIGHT
+                        Row(
                             modifier = Modifier
-                                .size(9.dp)
-                                .background(ext.accentRed, CircleShape)
-                        )
-                        Box(
+                                .fillMaxWidth()
+                                .offset(y = yOffset)
+                                .height(HOUR_HEIGHT)
+                                .clickable { onEmptyHourClick(hour) },
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Text(
+                                text = String.format(Locale.GERMANY, "%02d:00", hour),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .width(timelineLeftMargin)
+                                    .padding(start = 10.dp, top = 2.dp)
+                            )
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = ext.separator.copy(alpha = 0.7f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(top = 8.dp, end = 8.dp)
+                            )
+                        }
+                    }
+
+                    // Timed Event Blocks (with overlap columns, multi-day clamping, and tactile press)
+                    timedLayouts.forEach { block ->
+                        val occ = block.occurrence
+                        val colGap = 3.dp
+                        val colWidth = (timelineTotalWidth - colGap * (block.columnCount - 1)) / block.columnCount
+                        val xOffset = timelineLeftMargin + block.columnIndex * (colWidth + colGap)
+                        val topOffset = (block.startMinutes / 60f) * HOUR_HEIGHT + 8.dp
+                        val blockHeight = ((block.durationMinutes / 60f) * HOUR_HEIGHT).coerceAtLeast(28.dp)
+                        val color = Color(occ.calendarColorHex)
+                        val startTime = CalTime.fromEpochMillis(occ.startMillis)
+                        val endTime = CalTime.fromEpochMillis(occ.endMillis)
+                        val interaction = remember { MutableInteractionSource() }
+
+                        Surface(
+                            color = color.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier
-                                .weight(1f)
-                                .height(1.5.dp)
-                                .background(ext.accentRed)
+                                .offset(x = xOffset, y = topOffset)
+                                .width(colWidth)
+                                .height(blockHeight)
+                                .pressScale(interaction, pressedScale = 0.97f)
+                                .clickable(
+                                    interactionSource = interaction,
+                                    indication = ripple(),
+                                    onClick = { onEventClick(occ.event) }
+                                )
+                                .testTag("timeline_event_${occ.event.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(4.dp)
+                                        .height(blockHeight)
+                                        .background(color)
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                        .weight(1f)
+                                ) {
+                                    Text(
+                                        text = occ.formatDisplayTitle(),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = color,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (block.durationMinutes >= 40) {
+                                        val sub = buildString {
+                                            append("${startTime.format24h()} – ${endTime.format24h()}")
+                                            if (occ.event.location.isNotBlank()) {
+                                                append(" · ${occ.event.location}")
+                                            }
+                                        }
+                                        Text(
+                                            text = sub,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Current Time Red Indicator Line with gentle pulsing halo (if viewing Today)
+                    if (pageDate == today) {
+                        val pulseTransition = rememberInfiniteTransition(label = "now_dot_pulse")
+                        val haloAlpha by pulseTransition.animateFloat(
+                            initialValue = 0.42f,
+                            targetValue = 0.08f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(1600),
+                                repeatMode = RepeatMode.Reverse
+                            ),
+                            label = "halo_alpha"
                         )
+                        val haloScale by pulseTransition.animateFloat(
+                            initialValue = 1.0f,
+                            targetValue = 1.65f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(1600),
+                                repeatMode = RepeatMode.Reverse
+                            ),
+                            label = "halo_scale"
+                        )
+                        val nowMinutes = nowTime.hour * 60 + nowTime.minute
+                        val nowOffset = (nowMinutes / 60f) * HOUR_HEIGHT + 8.dp
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .offset(x = timelineLeftMargin - 7.dp, y = nowOffset - 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier.size(13.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .graphicsLayer {
+                                            scaleX = haloScale
+                                            scaleY = haloScale
+                                            alpha = haloAlpha
+                                        }
+                                        .background(ext.accentRed, CircleShape)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .background(ext.accentRed, CircleShape)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(1.5.dp)
+                                    .background(ext.accentRed)
+                            )
+                        }
                     }
                 }
             }

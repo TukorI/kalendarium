@@ -1,6 +1,9 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,12 +22,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -39,6 +47,16 @@ fun KalendariumBottomBar(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalKalenderColors.current
+    val haptics = LocalHapticFeedback.current
+    val todayTint by animateColorAsState(
+        targetValue = if (!isViewingToday) {
+            ext.accentRed
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+        },
+        animationSpec = tween(KalendariumMotion.STANDARD_MS),
+        label = "today_tint"
+    )
 
     Surface(
         color = ext.bottomBarBackground,
@@ -56,8 +74,11 @@ fun KalendariumBottomBar(
                 BottomBarAction(
                     label = "Heute",
                     icon = Icons.Rounded.Today,
-                    tint = if (!isViewingToday) ext.accentRed else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                    onClick = onTodayClick,
+                    tint = todayTint,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onTodayClick()
+                    },
                     testTag = "bottom_today_button"
                 )
                 BottomBarAction(
@@ -87,11 +108,17 @@ private fun BottomBarAction(
     onClick: () -> Unit,
     testTag: String
 ) {
+    val interaction = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
             .minimumInteractiveComponentSize()
+            .pressScale(interaction, pressedScale = 0.92f)
             .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(),
+                onClick = onClick
+            )
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally

@@ -1,6 +1,19 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -13,12 +26,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.CalendarViewMonth
-import androidx.compose.material.icons.rounded.EventNote
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -28,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,62 +87,91 @@ fun KalendariumTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Left: Back Navigation or Year Header
-            when (viewMode) {
-                CalendarViewMode.YEAR -> {
-                    Text(
-                        text = visibleYear.toString(),
-                        style = MaterialTheme.typography.displaySmall,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.padding(start = 8.dp)
-                    )
-                }
-                CalendarViewMode.MONTH -> {
-                    Row(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onBackClick)
-                            .padding(horizontal = 6.dp, vertical = 10.dp)
-                            .testTag("nav_back_year"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                            contentDescription = "Zur Jahresansicht",
-                            tint = ext.accentRed,
-                            modifier = Modifier.size(26.dp)
-                        )
+            // Left: Smoothly animated Back Navigation or Year Header
+            AnimatedContent(
+                targetState = Triple(viewMode, visibleMonth, visibleYear),
+                transitionSpec = {
+                    val drillingIn = targetState.first.ordinal > initialState.first.ordinal
+                    val offsetSign = if (drillingIn) 1 else -1
+                    (slideInHorizontally(
+                        animationSpec = KalendariumMotion.snappySpring(),
+                        initialOffsetX = { offsetSign * (it / 5) }
+                    ) + fadeIn(tween(KalendariumMotion.FAST_MS))) togetherWith
+                        (slideOutHorizontally(
+                            animationSpec = tween(KalendariumMotion.FAST_MS),
+                            targetOffsetX = { -offsetSign * (it / 5) }
+                        ) + fadeOut(tween(120)))
+                },
+                label = "topbar_breadcrumb"
+            ) { (mode, month, year) ->
+                when (mode) {
+                    CalendarViewMode.YEAR -> {
                         Text(
-                            text = visibleMonth.year.toString(),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = ext.accentRed,
-                            fontWeight = FontWeight.Medium
+                            text = year.toString(),
+                            style = MaterialTheme.typography.displaySmall,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.padding(start = 8.dp)
                         )
                     }
-                }
-                CalendarViewMode.DAY -> {
-                    Row(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onBackClick)
-                            .padding(horizontal = 6.dp, vertical = 10.dp)
-                            .testTag("nav_back_month"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                            contentDescription = "Zur Monatsansicht",
-                            tint = ext.accentRed,
-                            modifier = Modifier.size(26.dp)
-                        )
-                        Text(
-                            text = visibleMonth.monthNameShort(),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = ext.accentRed,
-                            fontWeight = FontWeight.Medium
-                        )
+                    CalendarViewMode.MONTH -> {
+                        val interaction = remember { MutableInteractionSource() }
+                        Row(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .pressScale(interaction)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(
+                                    interactionSource = interaction,
+                                    indication = ripple(),
+                                    onClick = onBackClick
+                                )
+                                .padding(horizontal = 6.dp, vertical = 10.dp)
+                                .testTag("nav_back_year"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                contentDescription = "Zur Jahresansicht",
+                                tint = ext.accentRed,
+                                modifier = Modifier.size(26.dp)
+                            )
+                            Text(
+                                text = month.year.toString(),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = ext.accentRed,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                    CalendarViewMode.DAY -> {
+                        val interaction = remember { MutableInteractionSource() }
+                        Row(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .pressScale(interaction)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(
+                                    interactionSource = interaction,
+                                    indication = ripple(),
+                                    onClick = onBackClick
+                                )
+                                .padding(horizontal = 6.dp, vertical = 10.dp)
+                                .testTag("nav_back_month"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                contentDescription = "Zur Monatsansicht",
+                                tint = ext.accentRed,
+                                modifier = Modifier.size(26.dp)
+                            )
+                            Text(
+                                text = month.monthNameShort(),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = ext.accentRed,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 }
             }
@@ -137,21 +180,34 @@ fun KalendariumTopBar(
             Row(
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (viewMode == CalendarViewMode.MONTH) {
+                AnimatedVisibility(
+                    visible = viewMode == CalendarViewMode.MONTH,
+                    enter = fadeIn(tween(180)) + expandHorizontally(KalendariumMotion.snappySpring()),
+                    exit = fadeOut(tween(130)) + shrinkHorizontally(KalendariumMotion.snappySpring())
+                ) {
                     IconButton(
                         onClick = onToggleMonthSplit,
                         modifier = Modifier.testTag("toggle_split_mode_button")
                     ) {
-                        Icon(
-                            imageVector = if (monthSplitMode) {
-                                Icons.Rounded.CalendarViewMonth
-                            } else {
-                                Icons.AutoMirrored.Rounded.ViewList
+                        AnimatedContent(
+                            targetState = monthSplitMode,
+                            transitionSpec = {
+                                (scaleIn(initialScale = 0.8f, animationSpec = KalendariumMotion.snappySpring()) + fadeIn(tween(150))) togetherWith
+                                    (scaleOut(targetScale = 0.8f, animationSpec = tween(120)) + fadeOut(tween(120)))
                             },
-                            contentDescription = "Monatsdarstellung wechseln",
-                            tint = ext.accentRed,
-                            modifier = Modifier.size(23.dp)
-                        )
+                            label = "split_icon"
+                        ) { isSplit ->
+                            Icon(
+                                imageVector = if (isSplit) {
+                                    Icons.Rounded.CalendarViewMonth
+                                } else {
+                                    Icons.AutoMirrored.Rounded.ViewList
+                                },
+                                contentDescription = "Monatsdarstellung wechseln",
+                                tint = ext.accentRed,
+                                modifier = Modifier.size(23.dp)
+                            )
+                        }
                     }
                 }
                 IconButton(
@@ -184,7 +240,7 @@ fun KalendariumTopBar(
                     ) {
                         DropdownMenuItem(
                             leadingIcon = {
-                                Icon(Icons.Rounded.EventNote, contentDescription = null, tint = ext.accentRed)
+                                Icon(Icons.AutoMirrored.Rounded.EventNote, contentDescription = null, tint = ext.accentRed)
                             },
                             text = { Text("Neuer Termin") },
                             onClick = {
