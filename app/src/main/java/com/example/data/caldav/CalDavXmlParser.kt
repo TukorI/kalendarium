@@ -207,10 +207,8 @@ object CalDavXmlParser {
         return when (clean.length) {
             6 -> ("FF$clean").toLongOrNull(16)
             8 -> {
-                // CalDAV uses #RRGGBBAA; convert to Android ARGB
                 val rgb = clean.substring(0, 6)
-                val aa = clean.substring(6, 8)
-                ("$aa$rgb").toLongOrNull(16)
+                ("FF$rgb").toLongOrNull(16)
             }
             else -> null
         }

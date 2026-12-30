@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,7 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,6 +36,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +58,10 @@ import com.example.domain.UnifiedEvent
 import com.example.domain.UnifiedOccurrence
 import com.example.domain.formatDisplayTitle
 import com.example.ui.theme.LocalKalenderColors
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+private const val MONTH_PAGER_ORIGIN = 1000
+private const val MONTH_PAGER_COUNT = 2000
 
 @Composable
 fun MonthViewScreen(
@@ -70,7 +82,41 @@ fun MonthViewScreen(
 ) {
     val ext = LocalKalenderColors.current
     val today = CalDate.today()
-    val occurrencesByDate = occurrences.groupBy { it.occurrenceDate }
+    val anchorMonth = remember { today.startOfMonth() }
+    val occurrencesByDate = remember(occurrences) { occurrences.groupBy { it.occurrenceDate } }
+
+    val targetPageForVisible = (
+        MONTH_PAGER_ORIGIN +
+            (visibleMonth.year - anchorMonth.year) * 12 +
+            (visibleMonth.month - anchorMonth.month)
+        ).coerceIn(0, MONTH_PAGER_COUNT - 1)
+
+    val pagerState = rememberPagerState(
+        initialPage = targetPageForVisible,
+        pageCount = { MONTH_PAGER_COUNT }
+    )
+
+    val currentVisibleMonth by rememberUpdatedState(visibleMonth)
+    val currentOnShiftMonth by rememberUpdatedState(onShiftMonth)
+
+    LaunchedEffect(targetPageForVisible) {
+        if (!pagerState.isScrollInProgress && pagerState.currentPage != targetPageForVisible) {
+            runCatching { pagerState.scrollToPage(targetPageForVisible) }
+        }
+    }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { settled ->
+                val targetMonth = anchorMonth.plusMonths(settled - MONTH_PAGER_ORIGIN)
+                val vis = currentVisibleMonth
+                val delta = (targetMonth.year * 12 + targetMonth.month) - (vis.year * 12 + vis.month)
+                if (delta != 0) {
+                    currentOnShiftMonth(delta)
+                }
+            }
+    }
 
     Column(
         modifier = modifier
@@ -197,48 +243,14 @@ fun MonthViewScreen(
 
         HorizontalDivider(thickness = 0.5.dp, color = ext.separator)
 
-        // Calendar Grid
-        val firstOfMonth = visibleMonth.startOfMonth()
-        val daysInMonth = firstOfMonth.daysInMonth()
-        val leadingEmpty = if (firstDayMonday) {
-            firstOfMonth.dayOfWeekIso() - 1
-        } else {
-            val iso = firstOfMonth.dayOfWeekIso()
-            if (iso == 7) 0 else iso
-        }
-        val totalCells = leadingEmpty + daysInMonth
-        val weekCount = ((totalCells + 6) / 7).coerceAtLeast(5)
-        val gridStartDate = firstOfMonth.plusDays(-leadingEmpty)
-
         // Calendar Grid with Horizontal Pager for smooth swiping between months
-        val pagerState = androidx.compose.foundation.pager.rememberPagerState(
-            initialPage = 1000,
-            pageCount = { 2000 }
-        )
-
-        androidx.compose.runtime.LaunchedEffect(visibleMonth) {
-            val targetPage = 1000 + (visibleMonth.year - CalDate.today().year) * 12 + (visibleMonth.month - CalDate.today().month)
-            if (pagerState.currentPage != targetPage) {
-                runCatching { pagerState.scrollToPage(targetPage) }
-            }
-        }
-
-        androidx.compose.runtime.LaunchedEffect(pagerState.currentPage) {
-            val diff = pagerState.currentPage - 1000
-            val targetMonth = CalDate.today().startOfMonth().plusMonths(diff)
-            if (targetMonth.year != visibleMonth.year || targetMonth.month != visibleMonth.month) {
-                onShiftMonth((targetMonth.year * 12 + targetMonth.month) - (visibleMonth.year * 12 + visibleMonth.month))
-            }
-        }
-
-        androidx.compose.foundation.pager.HorizontalPager(
+        HorizontalPager(
             state = pagerState,
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (!splitMode) Modifier.weight(1f) else Modifier)
         ) { page ->
-            val diff = page - 1000
-            val pageMonth = CalDate.today().startOfMonth().plusMonths(diff)
+            val pageMonth = anchorMonth.plusMonths(page - MONTH_PAGER_ORIGIN)
             val firstOfPageMonth = pageMonth.startOfMonth()
             val daysInPageMonth = firstOfPageMonth.daysInMonth()
             val pageLeadingEmpty = if (firstDayMonday) {
@@ -254,6 +266,7 @@ fun MonthViewScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (!splitMode) Modifier.fillMaxHeight() else Modifier)
             ) {
                 for (weekIdx in 0 until pageWeekCount) {
                     val weekFirstDate = pageGridStartDate.plusDays(weekIdx * 7)
@@ -284,17 +297,17 @@ fun MonthViewScreen(
                             val isInCurrentMonth = cellDate.month == pageMonth.month && cellDate.year == pageMonth.year
                             val isToday = cellDate == today
                             val isSelected = cellDate == selectedDate
-                            val dayEvents = occurrencesByDate[cellDate].orEmpty()
+                            val dayEvents = if (isInCurrentMonth) occurrencesByDate[cellDate].orEmpty() else emptyList()
 
                             MonthDayCell(
                                 date = cellDate,
                                 isInCurrentMonth = isInCurrentMonth,
                                 isToday = isToday,
-                               isSelected = isSelected,
+                                isSelected = isSelected,
                                 splitMode = splitMode,
                                 dayOccurrences = dayEvents,
                                 onClick = {
-                                    if (isSelected) {
+                                    if (isSelected && isInCurrentMonth) {
                                         onOpenDayTimeline(cellDate)
                                     } else {
                                         onSelectDate(cellDate)
@@ -309,7 +322,7 @@ fun MonthViewScreen(
             }
         }
 
-        // Split Mode: Apple Calendar Day Agenda List directly below the month grid
+        // Split Mode: Day Agenda List directly below the month grid
         if (splitMode) {
             val selectedDayEvents = occurrencesByDate[selectedDate].orEmpty()
             Row(
@@ -385,10 +398,10 @@ fun MonthViewScreen(
                         .weight(1f),
                     contentPadding = PaddingValues(vertical = 8.dp)
                 ) {
-                    items(
+                    itemsIndexed(
                         items = selectedDayEvents,
-                        key = { "${it.event.id}_${it.occurrenceDate.toIsoString()}" }
-                    ) { occ ->
+                        key = { idx, it -> "${it.event.id}_${it.occurrenceDate.toIsoString()}_${it.startMillis}_$idx" }
+                    ) { _, occ ->
                         AgendaEventRow(
                             occurrence = occ,
                             onClick = { onEventClick(occ.event) }
@@ -412,21 +425,23 @@ private fun MonthDayCell(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalKalenderColors.current
+    val showSelectedCircle = isInCurrentMonth && isSelected
     val circleColor = when {
-        isToday -> ext.accentRed
-        isSelected -> MaterialTheme.colorScheme.onBackground
+        showSelectedCircle && isToday -> ext.accentRed
+        showSelectedCircle -> MaterialTheme.colorScheme.onBackground
         else -> Color.Transparent
     }
     val textColor = when {
-        isToday -> Color.White
-        isSelected -> MaterialTheme.colorScheme.background
         !isInCurrentMonth -> ext.tertiaryText
+        showSelectedCircle && isToday -> Color.White
+        showSelectedCircle -> MaterialTheme.colorScheme.background
+        isToday -> ext.accentRed
         else -> MaterialTheme.colorScheme.onBackground
     }
 
     Column(
         modifier = modifier
-            .height(if (splitMode) 46.dp else 88.dp)
+            .then(if (splitMode) Modifier.height(48.dp) else Modifier.fillMaxHeight())
             .clickable(onClick = onClick)
             .padding(top = 4.dp, bottom = 2.dp, start = 2.dp, end = 2.dp)
             .testTag("month_day_${date.toIsoString()}"),
@@ -441,28 +456,28 @@ private fun MonthDayCell(
             Text(
                 text = date.day.toString(),
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (isToday || isSelected) FontWeight.Bold else FontWeight.Medium,
+                fontWeight = if (isInCurrentMonth && (isToday || isSelected)) FontWeight.Bold else FontWeight.Medium,
                 color = textColor
             )
         }
 
         if (splitMode) {
-            if (dayOccurrences.isNotEmpty()) {
+            if (isInCurrentMonth && dayOccurrences.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(3.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    dayOccurrences.take(3).forEach { occ ->
-                        Box(
-                            modifier = Modifier
-                                .size(5.dp)
-                                .background(Color(occ.calendarColorHex), CircleShape)
+                Box(
+                    modifier = Modifier
+                        .size(4.dp)
+                        .background(
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                ext.tertiaryText
+                            },
+                            shape = CircleShape
                         )
-                    }
-                }
+                )
             }
-        } else {
+        } else if (isInCurrentMonth) {
             Spacer(modifier = Modifier.height(2.dp))
             val visibleItems = if (dayOccurrences.size > 3) dayOccurrences.take(2) else dayOccurrences
             visibleItems.forEach { occ ->

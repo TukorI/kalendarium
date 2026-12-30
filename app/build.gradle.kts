@@ -2,8 +2,8 @@ plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
-  alias(libs.plugins.secrets)
-  // 100% FOSS build for F-Droid / IzzyOnDroid: Google Services / Firebase disabled
+  // 100% FOSS build for F-Droid / IzzyOnDroid: Google Services / Firebase / Secrets plugins disabled
+  // alias(libs.plugins.secrets)
   // alias(libs.plugins.google.services)
 }
 
@@ -65,15 +65,16 @@ android {
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false
-    includeInBundle = true
+    includeInBundle = false
   }
 }
 
-secrets {
-  propertiesFileName = ".env"
-  defaultPropertiesFileName = ".env.example"
-  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
-}
+// 100% FOSS build: no external API keys or secrets plugin required
+// secrets {
+//   propertiesFileName = ".env"
+//   defaultPropertiesFileName = ".env.example"
+//   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+// }
 
 // 100% Open Source & Tracker-Free: only FOSS libraries (AndroidX, Compose, Room, DataStore, OkHttp)
 dependencies {

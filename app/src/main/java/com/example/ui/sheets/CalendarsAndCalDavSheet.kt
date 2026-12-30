@@ -40,9 +40,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -112,9 +112,12 @@ fun CalendarsAndCalDavSheet(
     val localCalendars = calendars.filter { it.source == CalendarSource.LOCAL }
     val writableFirst = calendars.firstOrNull { !it.isReadOnly } ?: calendars.firstOrNull()
 
+    val syncTimeFmt = remember { SimpleDateFormat("dd.MM. HH:mm", Locale.GERMANY) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetGesturesEnabled = false,
         containerColor = MaterialTheme.colorScheme.background,
         dragHandle = null
     ) {
@@ -123,8 +126,6 @@ fun CalendarsAndCalDavSheet(
                 .fillMaxWidth()
                 .fillMaxHeight(0.92f)
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 24.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -138,50 +139,48 @@ fun CalendarsAndCalDavSheet(
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.padding(start = 6.dp)
                 )
-                TextButton(onClick = onDismiss) {
-                    Text(
-                        "Fertig",
-                        color = ext.accentRed,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-
-            // 1. DAVx5 & Android System Calendars
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "DAVx⁵ & SYSTEMKALENDER",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (hasCalendarPermission) {
-                    TextButton(onClick = onSyncAll, enabled = !isSyncing) {
-                        if (isSyncing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = ext.accentRed
-                            )
-                        } else {
-                            Icon(
-                                Icons.Rounded.Sync,
-                                contentDescription = null,
-                                tint = ext.accentRed,
-                                modifier = Modifier.size(16.dp)
-                            )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (hasCalendarPermission || accounts.isNotEmpty()) {
+                        TextButton(onClick = onSyncAll, enabled = !isSyncing) {
+                            if (isSyncing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = ext.accentRed
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Rounded.Sync,
+                                    contentDescription = null,
+                                    tint = ext.accentRed,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Sync", color = ext.accentRed)
                         }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Sync", color = ext.accentRed)
+                    }
+                    TextButton(onClick = onDismiss) {
+                        Text(
+                            "Fertig",
+                            color = ext.accentRed,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
+            HorizontalDivider(thickness = 0.5.dp, color = ext.separator)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 10.dp, bottom = 24.dp)
+            ) {
+                // 1. DAVx5 & Android System Calendars
+                SectionHeader("DAVx⁵ & SYSTEMKALENDER")
 
             if (!hasCalendarPermission) {
                 GroupedFormCard(modifier = Modifier.padding(horizontal = 16.dp)) {
@@ -339,8 +338,7 @@ fun CalendarsAndCalDavSheet(
                                 )
                                 val syncLabel = account.lastError?.let { "Fehler: $it" }
                                     ?: account.lastSyncedAt?.let {
-                                        val fmt = SimpleDateFormat("dd.MM. HH:mm", Locale.GERMANY)
-                                        "Zuletzt synchronisiert: ${fmt.format(Date(it))}"
+                                        "Zuletzt synchronisiert: ${syncTimeFmt.format(Date(it))}"
                                     } ?: "Bereit"
                                 Text(
                                     text = syncLabel,
@@ -392,6 +390,7 @@ fun CalendarsAndCalDavSheet(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Direktes CalDAV-Konto hinzufügen")
             }
+            }
         }
     }
 
@@ -413,31 +412,40 @@ fun CalendarsAndCalDavSheet(
                     Spacer(modifier = Modifier.height(14.dp))
                     Text("Farbe", style = MaterialTheme.typography.labelMedium)
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        CalendarColorOption.entries.forEach { option ->
-                            val isChosen = option == selectedColor
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(option.hex))
-                                    .then(
-                                        if (isChosen) Modifier.border(2.dp, Color.White, CircleShape)
-                                        else Modifier
-                                    )
-                                    .clickable { selectedColor = option },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (isChosen) {
-                                    Icon(
-                                        Icons.Rounded.Check,
-                                        contentDescription = option.labelDe,
-                                        tint = Color.Black,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                    CalendarColorOption.entries.chunked(4).forEach { rowOptions ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            rowOptions.forEach { option ->
+                                val isChosen = option == selectedColor
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(CircleShape)
+                                        .clickable { selectedColor = option },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(option.hex))
+                                            .then(
+                                                if (isChosen) Modifier.border(2.dp, Color.White, CircleShape)
+                                                else Modifier
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isChosen) {
+                                            Icon(
+                                                Icons.Rounded.Check,
+                                                contentDescription = option.labelDe,
+                                                tint = Color.Black,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -565,7 +573,6 @@ private fun AddCalDavAccountDialog(
     var serverUrl by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var allowHttp by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -607,7 +614,7 @@ private fun AddCalDavAccountDialog(
                 OutlinedTextField(
                     value = serverUrl,
                     onValueChange = { serverUrl = it },
-                    label = { Text("Server-URL") },
+                    label = { Text("Server-URL (HTTPS)") },
                     placeholder = { Text("https://cloud.beispiel.de/remote.php/dav") },
                     singleLine = true,
                     modifier = Modifier
@@ -636,18 +643,11 @@ private fun AddCalDavAccountDialog(
                         .testTag("caldav_pass_input")
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Unsicheres HTTP erlauben (nur lokales LAN)",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Switch(checked = allowHttp, onCheckedChange = { allowHttp = it })
-                }
+                Text(
+                    text = "Verbindungen erfolgen ausschließlich verschlüsselt über HTTPS (inkl. selbst installierter Nutzer-Zertifikate für eigene Server).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 if (errorMessage != null) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
@@ -675,7 +675,7 @@ private fun AddCalDavAccountDialog(
                 enabled = !isBusy && serverUrl.isNotBlank() && username.isNotBlank(),
                 onClick = {
                     errorMessage = null
-                    onConnect(displayName, serverUrl, username, password, allowHttp) { err ->
+                    onConnect(displayName, serverUrl, username, password, false) { err ->
                         errorMessage = err
                     }
                 },

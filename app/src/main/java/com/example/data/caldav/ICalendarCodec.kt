@@ -308,12 +308,30 @@ object ICalendarCodec {
             .replace(";", "\\;")
             .replace(",", "\\,")
 
-    private fun unescapeText(text: String): String =
-        text.replace("\\n", "\n")
-            .replace("\\N", "\n")
-            .replace("\\,", ",")
-            .replace("\\;", ";")
-            .replace("\\\\", "\\")
+    private fun unescapeText(text: String): String {
+        val out = StringBuilder(text.length)
+        var i = 0
+        while (i < text.length) {
+            val ch = text[i]
+            if (ch == '\\' && i + 1 < text.length) {
+                when (val next = text[i + 1]) {
+                    'n', 'N' -> out.append('\n')
+                    ',' -> out.append(',')
+                    ';' -> out.append(';')
+                    '\\' -> out.append('\\')
+                    else -> {
+                        out.append('\\')
+                        out.append(next)
+                    }
+                }
+                i += 2
+            } else {
+                out.append(ch)
+                i++
+            }
+        }
+        return out.toString()
+    }
 
     private fun formatUtcTimestamp(millis: Long): String {
         val fmt = SimpleDateFormat("yyyyMMdd'T'HHmmss'Z'", Locale.US).apply {

@@ -97,10 +97,11 @@ class CalendarRepository(
         }
 
         val uid = if (movedCalendar) UUID.randomUUID().toString() else (existing?.uid ?: UUID.randomUUID().toString())
+        val safeUidSegment = sanitizeUidForHref(uid)
         val newCalDavHref = when {
             !targetIsCalDav -> null
-            existing == null || movedCalendar -> "${targetCalendar.calDavUrl!!.trimEnd('/')}/$uid.ics"
-            else -> existing.calDavHref ?: "${targetCalendar.calDavUrl!!.trimEnd('/')}/$uid.ics"
+            existing == null || movedCalendar -> "${targetCalendar.calDavUrl!!.trimEnd('/')}/$safeUidSegment.ics"
+            else -> existing.calDavHref ?: "${targetCalendar.calDavUrl!!.trimEnd('/')}/$safeUidSegment.ics"
         }
 
         val updated = if (existing == null || movedCalendar) {
@@ -148,7 +149,8 @@ class CalendarRepository(
                 val account = dao.getAccountById(targetCalendar.accountId!!)
                 if (account != null) {
                     val password = CredentialCipher.decrypt(account.encryptedPassword)
-                    val targetHref = persisted.calDavHref ?: "${targetCalendar.calDavUrl!!.trimEnd('/')}/${persisted.uid}.ics"
+                    val targetHref = persisted.calDavHref
+                        ?: "${targetCalendar.calDavUrl!!.trimEnd('/')}/${sanitizeUidForHref(persisted.uid)}.ics"
                     val ics = ICalendarCodec.serializeEvent(persisted)
                     val (href, newEtag) = calDavClient.putEvent(
                         targetEventUrl = targetHref,
@@ -225,7 +227,7 @@ class CalendarRepository(
             )
         )
 
-        val palette = CalendarColorOption.entries
+        val palette = DEFAULT_CALDAV_PALETTE
         discovery.calendars.forEachIndexed { idx, info ->
             dao.insertCalendar(
                 CalendarEntity(
@@ -269,7 +271,7 @@ class CalendarRepository(
                 password = password,
                 allowInsecureHttp = account.allowInsecureHttp
             )
-            val palette = CalendarColorOption.entries
+            val palette = DEFAULT_CALDAV_PALETTE
             discovery.calendars.forEachIndexed { idx, remoteCal ->
                 val existingCal = dao.getCalendarByUrl(remoteCal.href)
                 if (existingCal == null) {
@@ -315,7 +317,8 @@ class CalendarRepository(
                             dao.deleteEventById(local.id)
                         }
                         SyncAction.CREATE, SyncAction.UPDATE -> {
-                            val targetHref = local.calDavHref ?: "${calUrl.trimEnd('/')}/${local.uid}.ics"
+                            val targetHref = local.calDavHref
+                                ?: "${calUrl.trimEnd('/')}/${sanitizeUidForHref(local.uid)}.ics"
                             val ics = ICalendarCodec.serializeEvent(local)
                             val (href, newEtag) = calDavClient.putEvent(
                                 targetEventUrl = targetHref,
@@ -413,5 +416,25 @@ class CalendarRepository(
             )
             throw t
         }
+    }
+
+    companion object {
+        private val DEFAULT_CALDAV_PALETTE = listOf(
+            CalendarColorOption.BLUE,
+            CalendarColorOption.GREEN,
+            CalendarColorOption.ORANGE,
+            CalendarColorOption.PURPLE,
+            CalendarColorOption.MINT,
+            CalendarColorOption.INDIGO,
+            CalendarColorOption.YELLOW,
+            CalendarColorOption.RED
+        )
+
+        internal fun sanitizeUidForHref(uid: String): String =
+            uid.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                .replace(Regex("\\.{2,}"), "_")
+                .trim('.')
+                .take(128)
+                .ifBlank { UUID.randomUUID().toString() }
     }
 }

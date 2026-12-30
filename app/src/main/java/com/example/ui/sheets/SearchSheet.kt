@@ -64,7 +64,10 @@ fun SearchSheet(
     val filtered = remember(query, events) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) {
-            events.sortedBy { it.startMillis }.take(30)
+            val now = System.currentTimeMillis()
+            val upcoming = events.filter { it.endMillis >= now }.sortedBy { it.startMillis }
+            val recentPast = events.filter { it.endMillis < now }.sortedByDescending { it.startMillis }
+            (upcoming + recentPast).take(30)
         } else {
             events.filter { ev ->
                 ev.title.lowercase().contains(q) ||
@@ -77,6 +80,7 @@ fun SearchSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetGesturesEnabled = false,
         containerColor = MaterialTheme.colorScheme.background,
         dragHandle = null
     ) {
@@ -131,14 +135,13 @@ fun SearchSheet(
                         }
                         if (query.isNotEmpty()) {
                             IconButton(
-                                onClick = { query = "" },
-                                modifier = Modifier.size(24.dp)
+                                onClick = { query = "" }
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Eingabe löschen",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }

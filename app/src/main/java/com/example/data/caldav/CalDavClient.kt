@@ -9,6 +9,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -23,7 +25,8 @@ class CalDavException(message: String, cause: Throwable? = null) : Exception(mes
 
 /**
  * Direct FOSS CalDAV client using OkHttp (RFC 4791 / WebDAV).
- * Never logs credentials or Authorization headers.
+ * Enforces HTTPS, same-origin href/redirect verification, bounded response sizes,
+ * and never logs credentials or Authorization headers.
  */
 class CalDavClient {
 
@@ -31,7 +34,8 @@ class CalDavClient {
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)
-        .followRedirects(true)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     private val xmlMediaType = "application/xml; charset=utf-8".toMediaType()
@@ -48,10 +52,34 @@ class CalDavClient {
         }
         val parsed = withScheme.toHttpUrlOrNull()
             ?: throw CalDavException("Ungültige Server-URL.")
-        if (!parsed.isHttps && !allowInsecureHttp) {
-            throw CalDavException("Aus Sicherheitsgründen ist HTTPS erforderlich (HTTP nur für lokale Server aktivieren).")
+        if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) {
+            throw CalDavException("Zugangsdaten bitte nicht in der URL, sondern in den Eingabefeldern angeben.")
+        }
+        if (!parsed.isHttps) {
+            val isLoopback = isLoopbackHost(parsed.host)
+            if (!allowInsecureHttp || !isLoopback) {
+                throw CalDavException("Aus Sicherheitsgründen ist eine verschlüsselte HTTPS-Verbindung erforderlich.")
+            }
         }
         return parsed
+    }
+
+    internal fun resolveSameOriginUrl(base: HttpUrl, href: String, allowInsecureHttp: Boolean): HttpUrl {
+        val resolved = base.resolve(href.trim())
+            ?: throw CalDavException("Ungültiger Pfad vom CalDAV-Server erhalten.")
+        if (resolved.username.isNotEmpty() || resolved.password.isNotEmpty()) {
+            throw CalDavException("Sicherheitsabbruch: Server-Verweis enthält eingebettete Zugangsdaten.")
+        }
+        if (!resolved.host.equals(base.host, ignoreCase = true)) {
+            throw CalDavException("Sicherheitsabbruch: Server-Verweis zeigt auf eine fremde Domain (${resolved.host}).")
+        }
+        if (base.isHttps && !resolved.isHttps) {
+            throw CalDavException("Sicherheitsabbruch: Herabstufung von HTTPS auf unverschlüsseltes HTTP blockiert.")
+        }
+        if (!resolved.isHttps && (!allowInsecureHttp || !isLoopbackHost(resolved.host))) {
+            throw CalDavException("Aus Sicherheitsgründen ist eine verschlüsselte HTTPS-Verbindung erforderlich.")
+        }
+        return resolved
     }
 
     suspend fun discoverCalendars(
@@ -63,7 +91,6 @@ class CalDavClient {
         val baseUrl = validateAndNormalizeUrl(serverUrl, allowInsecureHttp)
         val authHeader = Credentials.basic(username, password, Charsets.UTF_8)
 
-        // 1. Try direct PROPFIND on provided URL or fallback to /.well-known/caldav
         val principalBody = """
             <?xml version="1.0" encoding="utf-8" ?>
             <d:propfind xmlns:d="DAV:">
@@ -75,14 +102,14 @@ class CalDavClient {
 
         var entryUrl = baseUrl
         var principalHref = runCatching {
-            val xml = executeWebDav(entryUrl, "PROPFIND", "0", principalBody, authHeader)
+            val xml = executeWebDav(entryUrl, "PROPFIND", "0", principalBody, authHeader, allowInsecureHttp)
             CalDavXmlParser.parseFirstHrefForTag(xml, "current-user-principal")
         }.getOrNull()
 
         if (principalHref == null) {
             val wellKnownUrl = baseUrl.newBuilder().encodedPath("/.well-known/caldav").build()
             principalHref = runCatching {
-                val xml = executeWebDav(wellKnownUrl, "PROPFIND", "0", principalBody, authHeader)
+                val xml = executeWebDav(wellKnownUrl, "PROPFIND", "0", principalBody, authHeader, allowInsecureHttp)
                 entryUrl = wellKnownUrl
                 CalDavXmlParser.parseFirstHrefForTag(xml, "current-user-principal")
             }.getOrNull()
@@ -90,18 +117,19 @@ class CalDavClient {
 
         if (principalHref == null && !baseUrl.encodedPath.contains("remote.php/dav")) {
             val nextcloudUrl = baseUrl.newBuilder().addPathSegments("remote.php/dav").build()
-            val xml = executeWebDav(nextcloudUrl, "PROPFIND", "0", principalBody, authHeader)
-            entryUrl = nextcloudUrl
-            principalHref = CalDavXmlParser.parseFirstHrefForTag(xml, "current-user-principal")
+            principalHref = runCatching {
+                val xml = executeWebDav(nextcloudUrl, "PROPFIND", "0", principalBody, authHeader, allowInsecureHttp)
+                entryUrl = nextcloudUrl
+                CalDavXmlParser.parseFirstHrefForTag(xml, "current-user-principal")
+            }.getOrNull()
         }
 
         val principalUrl = if (principalHref != null) {
-            resolveUrl(entryUrl, principalHref)
+            resolveSameOriginUrl(entryUrl, principalHref, allowInsecureHttp)
         } else {
             baseUrl
         }
 
-        // 2. Discover calendar-home-set
         val homeSetBody = """
             <?xml version="1.0" encoding="utf-8" ?>
             <d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
@@ -111,11 +139,14 @@ class CalDavClient {
             </d:propfind>
         """.trimIndent()
 
-        val homeXml = executeWebDav(principalUrl, "PROPFIND", "0", homeSetBody, authHeader)
+        val homeXml = executeWebDav(principalUrl, "PROPFIND", "0", homeSetBody, authHeader, allowInsecureHttp)
         val homeHref = CalDavXmlParser.parseFirstHrefForTag(homeXml, "calendar-home-set")
-        val calendarHomeUrl = if (homeHref != null) resolveUrl(principalUrl, homeHref) else principalUrl
+        val calendarHomeUrl = if (homeHref != null) {
+            resolveSameOriginUrl(principalUrl, homeHref, allowInsecureHttp)
+        } else {
+            principalUrl
+        }
 
-        // 3. List calendar collections
         val listCalendarsBody = """
             <?xml version="1.0" encoding="utf-8" ?>
             <d:propfind xmlns:d="DAV:" xmlns:cs="http://calendarserver.org/ns/" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="http://apple.com/ns/ical/">
@@ -129,11 +160,11 @@ class CalDavClient {
             </d:propfind>
         """.trimIndent()
 
-        val listXml = executeWebDav(calendarHomeUrl, "PROPFIND", "1", listCalendarsBody, authHeader)
+        val listXml = executeWebDav(calendarHomeUrl, "PROPFIND", "1", listCalendarsBody, authHeader, allowInsecureHttp)
         val calendars = CalDavXmlParser.parseCalendarList(listXml)
             .filter { it.supportsVEvent }
             .map { info ->
-                info.copy(href = resolveUrl(calendarHomeUrl, info.href).toString())
+                info.copy(href = resolveSameOriginUrl(calendarHomeUrl, info.href, allowInsecureHttp).toString())
             }
 
         CalDavDiscoveryResult(
@@ -168,16 +199,12 @@ class CalDavClient {
             </c:calendar-query>
         """.trimIndent()
 
-        val xml = executeWebDav(targetUrl, "REPORT", "1", reportBody, authHeader)
+        val xml = executeWebDav(targetUrl, "REPORT", "1", reportBody, authHeader, allowInsecureHttp)
         CalDavXmlParser.parseCalendarEvents(xml).map { remote ->
-            remote.copy(href = resolveUrl(targetUrl, remote.href).toString())
+            remote.copy(href = resolveSameOriginUrl(targetUrl, remote.href, allowInsecureHttp).toString())
         }
     }
 
-    /**
-     * Uploads or updates a single VEVENT (.ics) resource via HTTP PUT.
-     * Returns the updated (href, etag) pair.
-     */
     suspend fun putEvent(
         targetEventUrl: String,
         icsPayload: String,
@@ -188,26 +215,27 @@ class CalDavClient {
     ): Pair<String, String?> = withContext(Dispatchers.IO) {
         val url = validateAndNormalizeUrl(targetEventUrl, allowInsecureHttp)
         val authHeader = Credentials.basic(username, password, Charsets.UTF_8)
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .header("Authorization", authHeader)
-            .put(icsPayload.toRequestBody(icsMediaType))
 
-        if (!etag.isNullOrBlank()) {
-            reqBuilder.header("If-Match", etag)
-        }
-
-        try {
-            client.newCall(reqBuilder.build()).execute().use { response ->
+        executeWithSafeRedirects(
+            initialUrl = url,
+            allowInsecureHttp = allowInsecureHttp,
+            buildRequest = { target ->
+                Request.Builder()
+                    .url(target)
+                    .header("Authorization", authHeader)
+                    .put(icsPayload.toRequestBody(icsMediaType))
+                    .apply {
+                        if (!etag.isNullOrBlank()) header("If-Match", etag)
+                    }
+                    .build()
+            },
+            onResponse = { finalUrl, response ->
                 if (!response.isSuccessful) {
                     throw mapHttpError(response.code, response.message)
                 }
-                val newEtag = response.header("ETag")
-                url.toString() to newEtag
+                finalUrl.toString() to response.header("ETag")
             }
-        } catch (e: IOException) {
-            throw CalDavException("Netzwerkfehler beim Senden an CalDAV-Server.", e)
-        }
+        )
     }
 
     suspend fun deleteEvent(
@@ -219,24 +247,26 @@ class CalDavClient {
     ) = withContext(Dispatchers.IO) {
         val url = validateAndNormalizeUrl(targetEventUrl, allowInsecureHttp)
         val authHeader = Credentials.basic(username, password, Charsets.UTF_8)
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .header("Authorization", authHeader)
-            .delete()
 
-        if (!etag.isNullOrBlank()) {
-            reqBuilder.header("If-Match", etag)
-        }
-
-        try {
-            client.newCall(reqBuilder.build()).execute().use { response ->
+        executeWithSafeRedirects(
+            initialUrl = url,
+            allowInsecureHttp = allowInsecureHttp,
+            buildRequest = { target ->
+                Request.Builder()
+                    .url(target)
+                    .header("Authorization", authHeader)
+                    .delete()
+                    .apply {
+                        if (!etag.isNullOrBlank()) header("If-Match", etag)
+                    }
+                    .build()
+            },
+            onResponse = { _, response ->
                 if (!response.isSuccessful && response.code != 404) {
                     throw mapHttpError(response.code, response.message)
                 }
             }
-        } catch (e: IOException) {
-            throw CalDavException("Netzwerkfehler beim Löschen auf CalDAV-Server.", e)
-        }
+        )
     }
 
     private fun executeWebDav(
@@ -244,33 +274,91 @@ class CalDavClient {
         method: String,
         depth: String,
         bodyXml: String,
-        authHeader: String
+        authHeader: String,
+        allowInsecureHttp: Boolean
     ): String {
-        val request = Request.Builder()
-            .url(url)
-            .header("Authorization", authHeader)
-            .header("Depth", depth)
-            .header("Content-Type", "application/xml; charset=utf-8")
-            .method(method, bodyXml.toRequestBody(xmlMediaType))
-            .build()
-
-        try {
-            client.newCall(request).execute().use { response ->
+        return executeWithSafeRedirects(
+            initialUrl = url,
+            allowInsecureHttp = allowInsecureHttp,
+            buildRequest = { target ->
+                Request.Builder()
+                    .url(target)
+                    .header("Authorization", authHeader)
+                    .header("Depth", depth)
+                    .header("Content-Type", "application/xml; charset=utf-8")
+                    .method(method, bodyXml.toRequestBody(xmlMediaType))
+                    .build()
+            },
+            onResponse = { _, response ->
                 if (!response.isSuccessful && response.code != 207) {
                     throw mapHttpError(response.code, response.message)
                 }
-                return response.body?.string() ?: ""
+                readBoundedUtf8(response, MAX_WEBDAV_RESPONSE_BYTES)
             }
-        } catch (e: CalDavException) {
-            throw e
-        } catch (e: IOException) {
-            throw CalDavException("Verbindung zum CalDAV-Server fehlgeschlagen: ${e.localizedMessage ?: "Netzwerkfehler"}", e)
+        )
+    }
+
+    private fun <T> executeWithSafeRedirects(
+        initialUrl: HttpUrl,
+        allowInsecureHttp: Boolean,
+        buildRequest: (HttpUrl) -> Request,
+        onResponse: (HttpUrl, Response) -> T
+    ): T {
+        var currentUrl = initialUrl
+        for (hop in 0..MAX_REDIRECT_HOPS) {
+            val request = buildRequest(currentUrl)
+            try {
+                client.newCall(request).execute().use { response ->
+                    val code = response.code
+                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                        if (hop >= MAX_REDIRECT_HOPS) {
+                            throw CalDavException("Zu viele Weiterleitungen vom CalDAV-Server.")
+                        }
+                        val location = response.header("Location")
+                            ?: throw CalDavException("Ungültige Weiterleitung ohne Zieladresse.")
+                        currentUrl = resolveSameOriginUrl(currentUrl, location, allowInsecureHttp)
+                        return@use
+                    }
+                    return onResponse(currentUrl, response)
+                }
+            } catch (e: CalDavException) {
+                throw e
+            } catch (e: IOException) {
+                throw CalDavException(
+                    "Verbindung zum CalDAV-Server fehlgeschlagen: ${e.localizedMessage ?: "Netzwerkfehler"}",
+                    e
+                )
+            }
+        }
+        throw CalDavException("Zu viele Weiterleitungen vom CalDAV-Server.")
+    }
+
+    private fun readBoundedUtf8(response: Response, maxBytes: Int): String {
+        val body = response.body ?: return ""
+        val contentLength = body.contentLength()
+        if (contentLength > maxBytes) {
+            throw CalDavException("Antwort des CalDAV-Servers ist zu groß.")
+        }
+        body.byteStream().use { input ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                total += read
+                if (total > maxBytes) {
+                    throw CalDavException("Antwort des CalDAV-Servers überschreitet das Sicherheitslimit.")
+                }
+                out.write(buffer, 0, read)
+            }
+            return out.toString(Charsets.UTF_8.name())
         }
     }
 
-    private fun resolveUrl(base: HttpUrl, href: String): HttpUrl {
-        return base.resolve(href)
-            ?: throw CalDavException("Ungültiger Pfad vom CalDAV-Server erhalten.")
+    private fun isLoopbackHost(host: String): Boolean {
+        val lower = host.lowercase()
+        return lower == "localhost" || lower == "127.0.0.1" || lower == "::1"
     }
 
     private fun mapHttpError(code: Int, statusMessage: String): CalDavException {
@@ -281,5 +369,10 @@ class CalDavClient {
             412 -> CalDavException("Konflikt bei Synchronisation (412): Termin wurde auf dem Server geändert.")
             else -> CalDavException("CalDAV-Fehler ($code): $statusMessage")
         }
+    }
+
+    companion object {
+        private const val MAX_REDIRECT_HOPS = 5
+        private const val MAX_WEBDAV_RESPONSE_BYTES = 10 * 1024 * 1024
     }
 }

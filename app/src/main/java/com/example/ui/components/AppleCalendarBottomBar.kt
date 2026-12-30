@@ -69,9 +69,9 @@ fun AppleCalendarBottomBar(
                     onClick = onCalendarsClick,
                     testTag = "bottom_calendars_button"
                 )
-                // "Optionen"
+                // "Einstellungen"
                 BottomBarAction(
-                    label = "Optionen",
+                    label = "Einstellungen",
                     icon = Icons.Outlined.Settings,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = onSettingsClick,

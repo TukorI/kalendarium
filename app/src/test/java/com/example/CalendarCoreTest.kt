@@ -1,5 +1,8 @@
 package com.example
 
+import com.example.data.CalendarRepository
+import com.example.data.caldav.CalDavClient
+import com.example.data.caldav.CalDavException
 import com.example.data.caldav.ICalendarCodec
 import com.example.data.local.EventEntity
 import com.example.domain.CalDate
@@ -12,6 +15,7 @@ import com.example.domain.UnifiedEvent
 import com.example.ui.screens.layoutDayTimedOccurrences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -295,5 +299,134 @@ class CalendarCoreTest {
         assertTrue(days.contains(CalDate(2026, 12, 5)))
         assertTrue(days.contains(CalDate(2026, 12, 6)))
         assertTrue(days.contains(CalDate(2026, 12, 7)))
+    }
+
+    @Test
+    fun `timed event ending at exact midnight does not spill onto next day`() {
+        val dec10Start = CalDate(2026, 12, 10).toEpochMillis(22, 0)
+        val dec11Midnight = CalDate(2026, 12, 11).toEpochMillis(0, 0)
+        val event = EventEntity(
+            id = 101L,
+            calendarId = 1L,
+            uid = "midnight-end",
+            title = "Abendtermin",
+            startMillis = dec10Start,
+            endMillis = dec11Midnight
+        )
+        val lookup = mapOf(1L to ("Persönlich" to 0xFF0A84FFL))
+        val occurrences = EventRecurrenceExpander.expandEventsForRange(
+            events = listOf(event),
+            calendarLookup = lookup,
+            rangeStart = CalDate(2026, 12, 10),
+            rangeEnd = CalDate(2026, 12, 12)
+        )
+        assertEquals(1, occurrences.size)
+        assertEquals(CalDate(2026, 12, 10), occurrences.first().occurrenceDate)
+    }
+
+    @Test
+    fun `yearly interval recurrence preserves phase when fast-forwarded across years`() {
+        val start2020 = CalDate(2020, 6, 15).toEpochMillis(10, 0)
+        val end2020 = CalDate(2020, 6, 15).toEpochMillis(11, 0)
+        val biennial = EventEntity(
+            id = 102L,
+            calendarId = 1L,
+            uid = "biennial-check",
+            title = "TÜV",
+            startMillis = start2020,
+            endMillis = end2020,
+            recurrenceRule = "FREQ=YEARLY;INTERVAL=2"
+        )
+        val lookup = mapOf(1L to ("Persönlich" to 0xFF0A84FFL))
+        val occ2026 = EventRecurrenceExpander.expandEventsForRange(
+            events = listOf(biennial),
+            calendarLookup = lookup,
+            rangeStart = CalDate(2026, 6, 1),
+            rangeEnd = CalDate(2026, 6, 30)
+        )
+        val occ2025 = EventRecurrenceExpander.expandEventsForRange(
+            events = listOf(biennial),
+            calendarLookup = lookup,
+            rangeStart = CalDate(2025, 6, 1),
+            rangeEnd = CalDate(2025, 6, 30)
+        )
+        assertEquals(1, occ2026.size)
+        assertEquals(CalDate(2026, 6, 15), occ2026.first().occurrenceDate)
+        assertEquals(0, occ2025.size)
+    }
+
+    @Test
+    fun `ics roundtrip preserves literal backslash followed by n`() {
+        val start = CalDate(2026, 12, 29).toEpochMillis(10, 0)
+        val end = CalDate(2026, 12, 29).toEpochMillis(11, 0)
+        val original = EventEntity(
+            id = 103L,
+            calendarId = 1L,
+            uid = "escape-test",
+            title = """C:\new\notes""",
+            location = "",
+            description = "Line1\nLine2",
+            startMillis = start,
+            endMillis = end
+        )
+        val ics = ICalendarCodec.serializeEvent(original)
+        val parsed = ICalendarCodec.parseVEvents(ics).first()
+        assertEquals("""C:\new\notes""", parsed.title)
+        assertEquals("Line1\nLine2", parsed.description)
+    }
+
+    @Test
+    fun `caldav blocks unencrypted http for public hosts and embedded credentials`() {
+        val client = CalDavClient()
+        assertThrows(CalDavException::class.java) {
+            client.validateAndNormalizeUrl("http://cloud.example.org/dav", allowInsecureHttp = false)
+        }
+        assertThrows(CalDavException::class.java) {
+            client.validateAndNormalizeUrl("http://cloud.example.org/dav", allowInsecureHttp = true)
+        }
+        assertThrows(CalDavException::class.java) {
+            client.validateAndNormalizeUrl("https://alice:secret@cloud.example.org/dav", allowInsecureHttp = false)
+        }
+        val valid = client.validateAndNormalizeUrl("cloud.example.org/remote.php/dav", allowInsecureHttp = false)
+        assertTrue(valid.isHttps)
+    }
+
+    @Test
+    fun `caldav blocks cross-origin redirects, embedded credentials, and https downgrade`() {
+        val client = CalDavClient()
+        val base = client.validateAndNormalizeUrl("https://cloud.example.org/remote.php/dav", allowInsecureHttp = false)
+
+        val sameOrigin = client.resolveSameOriginUrl(base, "/remote.php/dav/calendars/alice/", allowInsecureHttp = false)
+        assertEquals("https://cloud.example.org/remote.php/dav/calendars/alice/", sameOrigin.toString())
+
+        assertThrows(CalDavException::class.java) {
+            client.resolveSameOriginUrl(base, "https://attacker.example/steal", allowInsecureHttp = false)
+        }
+        assertThrows(CalDavException::class.java) {
+            client.resolveSameOriginUrl(base, "http://cloud.example.org/remote.php/dav", allowInsecureHttp = false)
+        }
+        assertThrows(CalDavException::class.java) {
+            client.resolveSameOriginUrl(base, "https://user:pass@cloud.example.org/remote.php/dav", allowInsecureHttp = false)
+        }
+    }
+
+    @Test
+    fun `caldav uid sanitizer neutralizes path traversal characters`() {
+        val sanitized = CalendarRepository.sanitizeUidForHref("../../etc/passwd?token=1#frag")
+        assertTrue(sanitized.isNotBlank())
+        assertFalse(sanitized.contains("/"))
+        assertFalse(sanitized.contains("\\"))
+        assertFalse(sanitized.contains(".."))
+        assertFalse(sanitized.contains("?"))
+        assertFalse(sanitized.contains("#"))
+    }
+
+    @Test
+    fun `eventTextExtractor bounds oversized untrusted text safely`() {
+        val ref = CalDate(2026, 12, 29)
+        val hugeInput = "Termin am 14.01.2027 um 10:00 Uhr\n" + "A".repeat(50_000)
+        val draft = EventTextExtractor.extractFromText(rawText = hugeInput, referenceDate = ref)
+        assertTrue(draft.description.length <= 10_000)
+        assertEquals(CalDate(2027, 1, 14), CalDate.fromEpochMillis(draft.startMillis))
     }
 }

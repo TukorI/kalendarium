@@ -293,7 +293,11 @@ class SystemCalendarDataSource(private val context: Context) {
                     }
 
                     val occStartDate = CalDate.fromEpochMillis(startMillis)
-                    val occEndDate = CalDate.fromEpochMillis(endMillis).let {
+                    val occEndDate = if (isAllDay) {
+                        CalDate.fromEpochMillis(endMillis)
+                    } else {
+                        CalDate.fromEpochMillis((endMillis - 1L).coerceAtLeast(startMillis))
+                    }.let {
                         if (it < occStartDate) occStartDate else it
                     }
                     val masterEvent = masterEventsById[sysEventId] ?: UnifiedEvent(

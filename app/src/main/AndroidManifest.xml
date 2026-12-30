@@ -15,10 +15,11 @@
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.Kalender"
-        android:usesCleartextTraffic="true">
+        android:usesCleartextTraffic="false">
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -47,15 +48,13 @@
                 <data android:mimeType="text/x-vcalendar" />
             </intent-filter>
 
-            <!-- .ics-Dateien aus E-Mail, Browser oder Dateimanager direkt öffnen -->
+            <!-- .ics-Dateien aus E-Mail, Browser oder Dateimanager direkt öffnen (nur sichere content://-URIs) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" android:mimeType="text/calendar" />
-                <data android:scheme="file" android:mimeType="text/calendar" />
                 <data android:scheme="content" android:mimeType="text/x-vcalendar" />
-                <data android:scheme="file" android:mimeType="text/x-vcalendar" />
             </intent-filter>
 
             <!-- Standard-Android-Termin-Intent (z.B. aus E-Mail/Kontakten) -->

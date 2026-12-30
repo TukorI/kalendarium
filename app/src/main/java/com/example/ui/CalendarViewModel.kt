@@ -24,7 +24,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -49,7 +52,7 @@ data class CalendarUiState(
     val statusMessage: String? = null
 )
 
-@OptIn(ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class CalendarViewModel(application: Application) : AndroidViewModel(application) {
 
     private val db = AppDatabase.getInstance(application)
@@ -68,6 +71,29 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
     private val systemChangeTrigger = permissionVersion.flatMapLatest {
         systemSource.observeChanges()
     }
+
+    private val hiddenSystemIdsFlow = prefsRepository.preferences
+        .map { it.hiddenSystemCalendarIds }
+        .distinctUntilChanged()
+
+    private val systemSnapshotFlow = combine(
+        systemChangeTrigger,
+        hiddenSystemIdsFlow
+    ) { _, hiddenIds -> hiddenIds }
+        .mapLatest { hiddenIds ->
+            val hasPerm = systemSource.hasReadPermission()
+            val sysCals = if (hasPerm) {
+                systemSource.getSystemCalendars(hiddenIds)
+            } else {
+                emptyList()
+            }
+            val sysEvents = if (hasPerm && sysCals.isNotEmpty()) {
+                systemSource.getSystemEvents(sysCals)
+            } else {
+                emptyList()
+            }
+            SystemSnapshot(hasPerm, sysCals, sysEvents)
+        }
 
     private val navState = combine(
         viewMode,
@@ -88,7 +114,7 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         repository.accounts,
         repository.visibleEvents,
         prefsRepository.preferences,
-        systemChangeTrigger,
+        systemSnapshotFlow,
         syncState
     ) { args ->
         val nav = args[0] as NavSnapshot
@@ -99,20 +125,13 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         @Suppress("UNCHECKED_CAST")
         val roomEvents = args[3] as List<EventEntity>
         val prefs = args[4] as UserPreferences
+        val sysSnap = args[5] as SystemSnapshot
         @Suppress("UNCHECKED_CAST")
         val sync = args[6] as Pair<Boolean, String?>
 
-        val hasPerm = systemSource.hasReadPermission()
-        val sysCals = if (hasPerm) {
-            systemSource.getSystemCalendars(prefs.hiddenSystemCalendarIds)
-        } else {
-            emptyList()
-        }
-        val sysEvents = if (hasPerm && sysCals.isNotEmpty()) {
-            systemSource.getSystemEvents(sysCals)
-        } else {
-            emptyList()
-        }
+        val hasPerm = sysSnap.hasPermission
+        val sysCals = sysSnap.calendars
+        val sysEvents = sysSnap.events
 
         val accountNameMap = accounts.associate { it.id to it.displayName }
         val unifiedRoomCals = roomCalendars.map { cal ->
@@ -156,8 +175,8 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
 
         val (rangeStart, rangeEnd) = when (nav.mode) {
             CalendarViewMode.MONTH -> {
-                nav.visibleMonth.startOfMonth().plusDays(-7) to
-                    nav.visibleMonth.startOfMonth().plusMonths(1).plusDays(7)
+                nav.visibleMonth.startOfMonth().plusMonths(-1).plusDays(-7) to
+                    nav.visibleMonth.startOfMonth().plusMonths(2).plusDays(7)
             }
             CalendarViewMode.DAY -> {
                 val weekStart = nav.selectedDate.startOfWeek(prefs.firstDayMonday)
@@ -260,6 +279,10 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         val next = visibleMonth.value.plusMonths(delta).startOfMonth()
         visibleMonth.value = next
         visibleYear.value = next.year
+        if (selectedDate.value.year != next.year || selectedDate.value.month != next.month) {
+            val today = CalDate.today()
+            selectedDate.value = if (today.year == next.year && today.month == next.month) today else next
+        }
     }
 
     fun shiftYear(delta: Int) {
@@ -337,6 +360,78 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private suspend fun persistEventInternal(
+        existingEvent: UnifiedEvent?,
+        targetCalendar: UnifiedCalendar,
+        title: String,
+        location: String,
+        description: String,
+        startMillis: Long,
+        endMillis: Long,
+        isAllDay: Boolean,
+        recurrenceRule: String,
+        triggerSystemRefresh: Boolean
+    ): Result<Unit> {
+        return when (targetCalendar.source) {
+            CalendarSource.SYSTEM_DAVX5 -> {
+                val sysCalId = targetCalendar.systemCalendarId
+                if (sysCalId == null) {
+                    Result.failure(IllegalStateException("Systemkalender nicht gefunden."))
+                } else {
+                    val existingSysId = if (existingEvent?.source == CalendarSource.SYSTEM_DAVX5) {
+                        existingEvent.systemEventId
+                    } else null
+                    systemSource.insertOrUpdateSystemEvent(
+                        existingSystemEventId = existingSysId,
+                        systemCalendarId = sysCalId,
+                        title = title,
+                        location = location,
+                        description = description,
+                        startMillis = startMillis,
+                        endMillis = endMillis,
+                        isAllDay = isAllDay,
+                        recurrenceRule = recurrenceRule
+                    ).also { result ->
+                        if (result.isSuccess && existingEvent != null && existingEvent.source != CalendarSource.SYSTEM_DAVX5) {
+                            existingEvent.localEventId?.let { repository.deleteEvent(it) }
+                        }
+                        if (triggerSystemRefresh) {
+                            permissionVersion.value += 1
+                        }
+                    }
+                }
+            }
+            CalendarSource.LOCAL, CalendarSource.CALDAV_DIRECT -> {
+                val localCalId = targetCalendar.localCalendarId
+                if (localCalId == null) {
+                    Result.failure(IllegalStateException("Kalender nicht gefunden."))
+                } else {
+                    val existingLocalId = if (existingEvent?.source != CalendarSource.SYSTEM_DAVX5) {
+                        existingEvent?.localEventId
+                    } else null
+                    repository.saveEvent(
+                        existingEventId = existingLocalId,
+                        calendarId = localCalId,
+                        title = title,
+                        location = location,
+                        description = description,
+                        startMillis = startMillis,
+                        endMillis = endMillis,
+                        isAllDay = isAllDay,
+                        recurrenceRule = recurrenceRule
+                    ).also { result ->
+                        if (result.isSuccess && existingEvent != null && existingEvent.source == CalendarSource.SYSTEM_DAVX5) {
+                            existingEvent.systemEventId?.let { systemSource.deleteSystemEvent(it) }
+                            if (triggerSystemRefresh) {
+                                permissionVersion.value += 1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun saveEvent(
         existingEvent: UnifiedEvent?,
         targetCalendar: UnifiedCalendar,
@@ -349,60 +444,18 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         recurrenceRule: String
     ) {
         viewModelScope.launch {
-            val res = when (targetCalendar.source) {
-                CalendarSource.SYSTEM_DAVX5 -> {
-                    val sysCalId = targetCalendar.systemCalendarId
-                    if (sysCalId == null) {
-                        Result.failure(IllegalStateException("Systemkalender nicht gefunden."))
-                    } else {
-                        val existingSysId = if (existingEvent?.source == CalendarSource.SYSTEM_DAVX5) {
-                            existingEvent.systemEventId
-                        } else null
-                        systemSource.insertOrUpdateSystemEvent(
-                            existingSystemEventId = existingSysId,
-                            systemCalendarId = sysCalId,
-                            title = title,
-                            location = location,
-                            description = description,
-                            startMillis = startMillis,
-                            endMillis = endMillis,
-                            isAllDay = isAllDay,
-                            recurrenceRule = recurrenceRule
-                        ).also { result ->
-                            if (result.isSuccess && existingEvent != null && existingEvent.source != CalendarSource.SYSTEM_DAVX5) {
-                                existingEvent.localEventId?.let { repository.deleteEvent(it) }
-                            }
-                            permissionVersion.value += 1
-                        }
-                    }
-                }
-                CalendarSource.LOCAL, CalendarSource.CALDAV_DIRECT -> {
-                    val localCalId = targetCalendar.localCalendarId
-                    if (localCalId == null) {
-                        Result.failure(IllegalStateException("Kalender nicht gefunden."))
-                    } else {
-                        val existingLocalId = if (existingEvent?.source != CalendarSource.SYSTEM_DAVX5) {
-                            existingEvent?.localEventId
-                        } else null
-                        repository.saveEvent(
-                            existingEventId = existingLocalId,
-                            calendarId = localCalId,
-                            title = title,
-                            location = location,
-                            description = description,
-                            startMillis = startMillis,
-                            endMillis = endMillis,
-                            isAllDay = isAllDay,
-                            recurrenceRule = recurrenceRule
-                        ).also { result ->
-                            if (result.isSuccess && existingEvent != null && existingEvent.source == CalendarSource.SYSTEM_DAVX5) {
-                                existingEvent.systemEventId?.let { systemSource.deleteSystemEvent(it) }
-                                permissionVersion.value += 1
-                            }
-                        }
-                    }
-                }
-            }
+            val res = persistEventInternal(
+                existingEvent = existingEvent,
+                targetCalendar = targetCalendar,
+                title = title,
+                location = location,
+                description = description,
+                startMillis = startMillis,
+                endMillis = endMillis,
+                isAllDay = isAllDay,
+                recurrenceRule = recurrenceRule,
+                triggerSystemRefresh = true
+            )
             statusMessage.value = res.fold(
                 onSuccess = { if (existingEvent == null) "Termin gespeichert" else "Termin aktualisiert" },
                 onFailure = { it.localizedMessage ?: "Fehler beim Speichern" }
@@ -495,9 +548,9 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                 statusMessage.value = "Keine gültigen Termine in der .ics-Datei gefunden"
                 return@launch
             }
-            var count = 0
+            var imported = 0
             for (item in parsed) {
-                saveEvent(
+                val res = persistEventInternal(
                     existingEvent = null,
                     targetCalendar = targetCalendar,
                     title = item.title,
@@ -506,11 +559,19 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                     startMillis = item.startMillis,
                     endMillis = item.endMillis,
                     isAllDay = item.isAllDay,
-                    recurrenceRule = item.recurrenceRule
+                    recurrenceRule = item.recurrenceRule,
+                    triggerSystemRefresh = false
                 )
-                count++
+                if (res.isSuccess) imported++
             }
-            statusMessage.value = "$count Termine in „${targetCalendar.name}“ importiert"
+            if (targetCalendar.source == CalendarSource.SYSTEM_DAVX5 && imported > 0) {
+                permissionVersion.value += 1
+            }
+            statusMessage.value = if (imported > 0) {
+                "$imported Termine in „${targetCalendar.name}“ importiert"
+            } else {
+                "Import fehlgeschlagen"
+            }
         }
     }
 
@@ -548,6 +609,10 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun showMessage(message: String) {
+        statusMessage.value = message
+    }
+
     fun clearStatusMessage() {
         statusMessage.value = null
     }
@@ -557,5 +622,11 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         val selectedDate: CalDate,
         val visibleMonth: CalDate,
         val visibleYear: Int
+    )
+
+    private data class SystemSnapshot(
+        val hasPermission: Boolean,
+        val calendars: List<UnifiedCalendar>,
+        val events: List<UnifiedEvent>
     )
 }

@@ -33,7 +33,11 @@ object EventRecurrenceExpander {
 
             if (freq == RecurrenceFrequency.NONE) {
                 val eventStart = CalDate.fromEpochMillis(event.startMillis)
-                val eventEnd = CalDate.fromEpochMillis(event.endMillis).let {
+                val eventEnd = if (event.isAllDay) {
+                    CalDate.fromEpochMillis(event.endMillis)
+                } else {
+                    CalDate.fromEpochMillis((event.endMillis - 1L).coerceAtLeast(event.startMillis))
+                }.let {
                     if (it < eventStart) eventStart else it
                 }
                 val clampedStart = if (eventStart < rangeStart) rangeStart else eventStart
@@ -87,15 +91,18 @@ object EventRecurrenceExpander {
                             }
                         }
                         RecurrenceFrequency.MONTHLY -> {
-                            val diffYears = (rangeStart.year - occurrenceStart.year).coerceAtLeast(0)
-                            if (diffYears > 1) {
-                                occurrenceStart = occurrenceStart.plusYears(diffYears - 1)
+                            val diffMonths = (rangeStart.year - occurrenceStart.year) * 12 +
+                                (rangeStart.month - occurrenceStart.month)
+                            val skips = (diffMonths / interval).coerceAtLeast(0)
+                            if (skips > 1) {
+                                occurrenceStart = occurrenceStart.plusMonths((skips - 1) * interval)
                             }
                         }
                         RecurrenceFrequency.YEARLY -> {
                             val diffYears = (rangeStart.year - occurrenceStart.year).coerceAtLeast(0)
-                            if (diffYears > 1) {
-                                occurrenceStart = occurrenceStart.plusYears(diffYears - 1)
+                            val skips = (diffYears / interval).coerceAtLeast(0)
+                            if (skips > 1) {
+                                occurrenceStart = occurrenceStart.plusYears((skips - 1) * interval)
                             }
                         }
                         RecurrenceFrequency.NONE -> Unit
@@ -107,16 +114,20 @@ object EventRecurrenceExpander {
                     safetyIterations++
                     if (untilDate != null && occurrenceStart > untilDate) break
 
-                    val occEndDay = occurrenceStart.plusDays(durationDays)
+                    val time = CalTime.fromEpochMillis(event.startMillis)
+                    val occStartMillis = if (event.isAllDay) {
+                        occurrenceStart.toEpochMillis(0, 0)
+                    } else {
+                        occurrenceStart.toEpochMillis(time.hour, time.minute)
+                    }
+                    val occEndMillis = occStartMillis + durationMillis
+                    val occEndDay = if (event.isAllDay) {
+                        occurrenceStart.plusDays(durationDays)
+                    } else {
+                        CalDate.fromEpochMillis((occEndMillis - 1L).coerceAtLeast(occStartMillis))
+                            .let { if (it < occurrenceStart) occurrenceStart else it }
+                    }
                     if (occEndDay >= rangeStart && occurrenceStart <= rangeEnd) {
-                        val time = CalTime.fromEpochMillis(event.startMillis)
-                        val occStartMillis = if (event.isAllDay) {
-                            occurrenceStart.toEpochMillis(0, 0)
-                        } else {
-                            occurrenceStart.toEpochMillis(time.hour, time.minute)
-                        }
-                        val occEndMillis = occStartMillis + durationMillis
-
                         val clampedStart = if (occurrenceStart < rangeStart) rangeStart else occurrenceStart
                         val clampedEnd = if (occEndDay > rangeEnd) rangeEnd else occEndDay
 

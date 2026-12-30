@@ -62,7 +62,7 @@ object EventTextExtractor {
         referenceDate: CalDate = CalDate.today(),
         defaultDurationMinutes: Int = 60
     ): SuggestedEventDraft {
-        val text = rawText.trim()
+        val text = rawText.trim().take(10_000)
         val extractedDate = findDate(text, referenceDate)
         val date = extractedDate ?: referenceDate
 

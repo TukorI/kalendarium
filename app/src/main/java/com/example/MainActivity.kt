@@ -28,13 +28,16 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -47,6 +50,7 @@ import com.example.domain.EventTextExtractor
 import com.example.domain.SuggestedEventDraft
 import com.example.domain.UnifiedCalendar
 import com.example.domain.UnifiedEvent
+import java.io.ByteArrayOutputStream
 import java.util.TimeZone
 import com.example.ui.CalendarViewMode
 import com.example.ui.CalendarViewModel
@@ -126,7 +130,9 @@ fun KalenderApp(
         ThemePreference.SYSTEM -> isSystemInDarkTheme()
     }
 
-    SideEffect {
+    val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(useDarkTheme) {
         onUpdateSystemBars(useDarkTheme)
     }
 
@@ -146,6 +152,7 @@ fun KalenderApp(
 
     var editingEvent by remember { mutableStateOf<UnifiedEvent?>(null) }
     var pendingSuggestedDraft by remember { mutableStateOf<SuggestedEventDraft?>(null) }
+    var editorIsBirthdayMode by remember { mutableStateOf(false) }
     var showEditorSheet by remember { mutableStateOf(false) }
     var editorInitialHour by remember { mutableStateOf<Int?>(null) }
     var detailEvent by remember { mutableStateOf<UnifiedEvent?>(null) }
@@ -155,11 +162,13 @@ fun KalenderApp(
 
     LaunchedEffect(incomingIntent) {
         val intent = incomingIntent ?: return@LaunchedEffect
-        val draft = extractSuggestedDraftFromIntent(
-            context = context,
-            intent = intent,
-            defaultDurationMinutes = state.preferences.defaultDurationMinutes
-        )
+        val draft = withContext(Dispatchers.IO) {
+            extractSuggestedDraftFromIntent(
+                context = context,
+                intent = intent,
+                defaultDurationMinutes = state.preferences.defaultDurationMinutes
+            )
+        }
         onConsumeIncomingIntent()
         if (draft != null) {
             showSearchSheet = false
@@ -167,6 +176,7 @@ fun KalenderApp(
             showSettingsSheet = false
             detailEvent = null
             editingEvent = null
+            editorIsBirthdayMode = false
             editorInitialHour = null
             pendingSuggestedDraft = draft
             viewModel.selectDate(
@@ -196,28 +206,46 @@ fun KalenderApp(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         val target = pendingImportCalendar
+        pendingImportCalendar = null
         if (uri != null && target != null) {
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.onSuccess { text ->
-                if (!text.isNullOrBlank()) {
-                    viewModel.importIcs(text, target)
+            coroutineScope.launch {
+                val readResult = withContext(Dispatchers.IO) {
+                    runCatching { readBoundedUtf8FromUri(context, uri, MAX_ICS_IMPORT_BYTES) }
                 }
+                readResult.fold(
+                    onSuccess = { text ->
+                        if (!text.isNullOrBlank()) {
+                            viewModel.importIcs(text, target)
+                        } else {
+                            viewModel.showMessage("Die ausgewählte .ics-Datei ist leer")
+                        }
+                    },
+                    onFailure = { err ->
+                        viewModel.showMessage(err.localizedMessage ?: "Fehler beim Lesen der .ics-Datei")
+                    }
+                )
             }
         }
-        pendingImportCalendar = null
     }
 
     val exportIcsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/calendar")
     ) { uri ->
         val payload = pendingExportIcsContent
+        pendingExportIcsContent = null
         if (uri != null && payload != null) {
-            runCatching {
-                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(payload) }
+            coroutineScope.launch {
+                val writeResult = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(payload) }
+                    }
+                }
+                writeResult.fold(
+                    onSuccess = { viewModel.showMessage("Kalender als .ics exportiert") },
+                    onFailure = { viewModel.showMessage("Fehler beim Speichern der .ics-Datei") }
+                )
             }
         }
-        pendingExportIcsContent = null
     }
 
     LaunchedEffect(state.statusMessage) {
@@ -260,13 +288,26 @@ fun KalenderApp(
                     onAddEventClick = {
                         editingEvent = null
                         pendingSuggestedDraft = null
+                        editorIsBirthdayMode = false
+                        editorInitialHour = null
+                        showEditorSheet = true
+                    },
+                    onAddBirthdayClick = {
+                        editingEvent = null
+                        pendingSuggestedDraft = null
+                        editorIsBirthdayMode = true
                         editorInitialHour = null
                         showEditorSheet = true
                     }
                 )
             },
             bottomBar = {
+                val today = CalDate.today()
+                val isViewingToday = state.viewMode != CalendarViewMode.YEAR &&
+                    state.selectedDate == today &&
+                    state.visibleMonth == today.startOfMonth()
                 AppleCalendarBottomBar(
+                    isViewingToday = isViewingToday,
                     onTodayClick = { viewModel.jumpToToday() },
                     onCalendarsClick = { showCalendarsSheet = true },
                     onSettingsClick = { showSettingsSheet = true }
@@ -308,6 +349,7 @@ fun KalenderApp(
                                 onAddEventForSelectedDay = {
                                     editingEvent = null
                                     pendingSuggestedDraft = null
+                                    editorIsBirthdayMode = false
                                     editorInitialHour = 9
                                     showEditorSheet = true
                                 },
@@ -325,6 +367,7 @@ fun KalenderApp(
                                 onEmptyHourClick = { hour ->
                                     editingEvent = null
                                     pendingSuggestedDraft = null
+                                    editorIsBirthdayMode = false
                                     editorInitialHour = hour
                                     showEditorSheet = true
                                 }
@@ -339,6 +382,7 @@ fun KalenderApp(
             EventEditorSheet(
                 existingEvent = editingEvent,
                 suggestedDraft = pendingSuggestedDraft,
+                isBirthdayMode = editorIsBirthdayMode,
                 initialDate = state.selectedDate,
                 initialHour = editorInitialHour,
                 defaultDurationMinutes = state.preferences.defaultDurationMinutes,
@@ -347,6 +391,7 @@ fun KalenderApp(
                     showEditorSheet = false
                     editingEvent = null
                     pendingSuggestedDraft = null
+                    editorIsBirthdayMode = false
                 },
                 onSave = { existingEv, targetCal, title, loc, desc, sMillis, eMillis, allDay, rrule ->
                     viewModel.saveEvent(
@@ -363,11 +408,13 @@ fun KalenderApp(
                     showEditorSheet = false
                     editingEvent = null
                     pendingSuggestedDraft = null
+                    editorIsBirthdayMode = false
                 }
             )
         }
 
-        detailEvent?.let { ev ->
+        detailEvent?.let { selectedEv ->
+            val ev = state.events.firstOrNull { it.id == selectedEv.id } ?: selectedEv
             val cal = calendarMap[ev.unifiedCalendarId]
             EventDetailSheet(
                 event = ev,
@@ -376,6 +423,7 @@ fun KalenderApp(
                 onEdit = {
                     editingEvent = ev
                     pendingSuggestedDraft = null
+                    editorIsBirthdayMode = false
                     detailEvent = null
                     showEditorSheet = true
                 },
@@ -444,6 +492,9 @@ fun KalenderApp(
     }
 }
 
+private const val MAX_ICS_IMPORT_BYTES = 5 * 1024 * 1024
+private const val MAX_INTENT_TEXT_CHARS = 10_000
+
 private fun extractSuggestedDraftFromIntent(
     context: Context,
     intent: Intent,
@@ -452,7 +503,7 @@ private fun extractSuggestedDraftFromIntent(
     return when (intent.action) {
         Intent.ACTION_PROCESS_TEXT -> {
             val selected = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
-                ?.trim().orEmpty()
+                ?.trim()?.take(MAX_INTENT_TEXT_CHARS).orEmpty()
             if (selected.isEmpty()) null
             else EventTextExtractor.extractFromText(
                 rawText = selected,
@@ -464,8 +515,8 @@ private fun extractSuggestedDraftFromIntent(
             if (streamUri != null) {
                 readIcsDraft(context, streamUri)?.let { return it }
             }
-            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-            val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.take(MAX_INTENT_TEXT_CHARS).orEmpty()
+            val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()?.take(200)
             if (sharedText.contains("BEGIN:VEVENT", ignoreCase = true)) {
                 ICalendarCodec.parseVEvents(sharedText).firstOrNull()?.let { ev ->
                     return SuggestedEventDraft(
@@ -493,10 +544,10 @@ private fun extractSuggestedDraftFromIntent(
             readIcsDraft(context, uri)
         }
         Intent.ACTION_INSERT -> {
-            val title = intent.getStringExtra(CalendarContract.Events.TITLE)?.trim().orEmpty()
-            val location = intent.getStringExtra(CalendarContract.Events.EVENT_LOCATION)?.trim().orEmpty()
-            val description = intent.getStringExtra(CalendarContract.Events.DESCRIPTION)?.trim().orEmpty()
-            val rrule = intent.getStringExtra(CalendarContract.Events.RRULE)?.trim().orEmpty()
+            val title = intent.getStringExtra(CalendarContract.Events.TITLE)?.trim()?.take(200).orEmpty()
+            val location = intent.getStringExtra(CalendarContract.Events.EVENT_LOCATION)?.trim()?.take(500).orEmpty()
+            val description = intent.getStringExtra(CalendarContract.Events.DESCRIPTION)?.trim()?.take(MAX_INTENT_TEXT_CHARS).orEmpty()
+            val rrule = intent.getStringExtra(CalendarContract.Events.RRULE)?.trim()?.take(256).orEmpty()
             val isAllDay = intent.getBooleanExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, false)
             val now = System.currentTimeMillis()
             val rawStart = intent.getLongExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, -1L)
@@ -541,8 +592,11 @@ private fun readStreamUri(intent: Intent): Uri? {
 }
 
 private fun readIcsDraft(context: Context, uri: Uri): SuggestedEventDraft? {
+    if (!uri.scheme.equals("content", ignoreCase = true)) {
+        return null
+    }
     val content = runCatching {
-        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        readBoundedUtf8FromUri(context, uri, MAX_ICS_IMPORT_BYTES)
     }.getOrNull()?.trim() ?: return null
 
     val parsed = ICalendarCodec.parseVEvents(content).firstOrNull()
@@ -559,4 +613,22 @@ private fun readIcsDraft(context: Context, uri: Uri): SuggestedEventDraft? {
         )
     }
     return EventTextExtractor.extractFromText(content)
+}
+
+private fun readBoundedUtf8FromUri(context: Context, uri: Uri, maxBytes: Int): String? {
+    return context.contentResolver.openInputStream(uri)?.use { input ->
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) {
+                throw IllegalArgumentException("Die .ics-Datei überschreitet das Sicherheitslimit von 5 MB.")
+            }
+            out.write(buffer, 0, read)
+        }
+        out.toString(Charsets.UTF_8.name())
+    }
 }

@@ -28,9 +28,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -145,11 +149,23 @@ fun DayTimelineScreen(
     val weekStart = selectedDate.startOfWeek(firstDayMonday)
     val weekDays = (0 until 7).map { weekStart.plusDays(it) }
 
-    val dayOccurrences = occurrences.filter { it.occurrenceDate == selectedDate }
-    val allDayEvents = dayOccurrences.filter { it.event.isAllDay }
-    val timedEvents = dayOccurrences.filter { !it.event.isAllDay }
+    val dayOccurrences = remember(occurrences, selectedDate) {
+        occurrences.filter { it.occurrenceDate == selectedDate }
+    }
+    val allDayEvents = remember(dayOccurrences) {
+        dayOccurrences.filter { it.event.isAllDay }
+    }
+    val timedEvents = remember(dayOccurrences) {
+        dayOccurrences.filter { !it.event.isAllDay }
+    }
     val timedLayouts = remember(selectedDate, timedEvents) {
         layoutDayTimedOccurrences(selectedDate, timedEvents)
+    }
+    val nowTime by produceState(initialValue = CalTime.fromEpochMillis(System.currentTimeMillis())) {
+        while (true) {
+            value = CalTime.fromEpochMillis(System.currentTimeMillis())
+            delay(60_000L)
+        }
     }
 
     val scrollState = rememberScrollState()
@@ -191,6 +207,7 @@ fun DayTimelineScreen(
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { onSelectDate(day) }
                             .padding(horizontal = 4.dp, vertical = 4.dp)
@@ -416,8 +433,7 @@ fun DayTimelineScreen(
 
                 // Current Time Red Indicator Line (if viewing Today)
                 if (selectedDate == today) {
-                    val now = CalTime.fromEpochMillis(System.currentTimeMillis())
-                    val nowMinutes = now.hour * 60 + now.minute
+                    val nowMinutes = nowTime.hour * 60 + nowTime.minute
                     val nowOffset = (nowMinutes / 60f) * HOUR_HEIGHT + 8.dp
                     Row(
                         modifier = Modifier

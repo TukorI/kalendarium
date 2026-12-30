@@ -72,6 +72,7 @@ fun SettingsAndFossSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetGesturesEnabled = false,
         containerColor = MaterialTheme.colorScheme.background,
         dragHandle = null
     ) {
@@ -80,8 +81,6 @@ fun SettingsAndFossSheet(
                 .fillMaxWidth()
                 .fillMaxHeight(0.9f)
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 28.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -91,11 +90,14 @@ fun SettingsAndFossSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Optionen",
+                    text = "Einstellungen",
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.padding(start = 6.dp)
                 )
-                TextButton(onClick = onDismiss) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("settings_done_button")
+                ) {
                     Text(
                         "Fertig",
                         color = ext.accentRed,
@@ -104,8 +106,16 @@ fun SettingsAndFossSheet(
                     )
                 }
             }
+            HorizontalDivider(thickness = 0.5.dp, color = ext.separator)
 
-            SectionHeader("DARSTELLUNG & KALENDER")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 12.dp, bottom = 28.dp)
+            ) {
+                SectionHeader("DARSTELLUNG & KALENDER")
             GroupedFormCard(modifier = Modifier.padding(horizontal = 16.dp)) {
                 // Theme selector
                 Box {
@@ -314,6 +324,7 @@ fun SettingsAndFossSheet(
                         modifier = Modifier.size(18.dp)
                     )
                 }
+            }
             }
         }
     }

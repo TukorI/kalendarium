@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LocationOn
@@ -74,6 +76,7 @@ fun EventDetailSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetGesturesEnabled = false,
         containerColor = MaterialTheme.colorScheme.background,
         dragHandle = null
     ) {
@@ -81,7 +84,6 @@ fun EventDetailSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(bottom = 24.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -114,7 +116,15 @@ fun EventDetailSheet(
                     Spacer(modifier = Modifier.width(64.dp))
                 }
             }
+            HorizontalDivider(thickness = 0.5.dp, color = ext.separator)
 
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 14.dp, bottom = 24.dp)
+            ) {
             Column(modifier = Modifier.padding(horizontal = 20.dp)) {
                 Text(
                     text = event.title,
@@ -136,6 +146,12 @@ fun EventDetailSheet(
                             "Ganztägig"
                         },
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else if (endDate > startDate) {
+                    Text(
+                        text = "${startDate.formatGermanShort()}, ${startTime.format24h()} – ${endDate.formatGermanShort()}, ${endTime.format24h()} Uhr",
+                        style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
@@ -312,6 +328,7 @@ fun EventDetailSheet(
                         )
                     }
                 }
+            }
             }
         }
     }

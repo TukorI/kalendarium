@@ -2,7 +2,7 @@
     <string name="app_name">Kalendarium</string>
     <string name="nav_today">Heute</string>
     <string name="nav_calendars">Kalender</string>
-    <string name="nav_settings">Optionen</string>
+    <string name="nav_settings">Einstellungen</string>
     <string name="action_add_event">Neuer Termin</string>
     <string name="action_search">Suchen</string>
     <string name="action_cancel">Abbrechen</string>
