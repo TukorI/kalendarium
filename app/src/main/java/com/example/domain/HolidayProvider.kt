@@ -177,6 +177,54 @@ object HolidayProvider {
         return list.sortedBy { it.date }
     }
 
+    fun virtualCalendar(region: HolidayRegion, isVisible: Boolean = true): UnifiedCalendar {
+        val en = CalDate.isEnglishLocale()
+        return UnifiedCalendar(
+            id = HOLIDAY_CALENDAR_ID,
+            name = if (en) "Public Holidays" else "Feiertage",
+            accountLabel = region.displayLabel(),
+            colorHex = HOLIDAY_COLOR_HEX,
+            isVisible = isVisible,
+            isReadOnly = true,
+            source = CalendarSource.HOLIDAY
+        )
+    }
+
+    fun eventsForYears(region: HolidayRegion, years: Iterable<Int>): List<UnifiedEvent> {
+        if (region == HolidayRegion.NONE) return emptyList()
+        val out = mutableListOf<UnifiedEvent>()
+        for (y in years.distinct().sorted()) {
+            for (h in holidaysForYear(y, region)) {
+                out.add(toUnifiedEvent(region, h))
+            }
+        }
+        return out
+    }
+
+    private fun toUnifiedEvent(region: HolidayRegion, holiday: PublicHoliday): UnifiedEvent {
+        val startMs = holiday.date.toEpochMillis(0, 0)
+        val endMs = holiday.date.toEpochMillis(23, 59)
+        return UnifiedEvent(
+            id = "holiday_${region.name}_${holiday.date.toIsoString()}",
+            unifiedCalendarId = HOLIDAY_CALENDAR_ID,
+            uid = "holiday-${region.name}-${holiday.date.toIsoString()}",
+            title = holiday.localizedTitle(),
+            location = region.displayLabel(),
+            description = if (CalDate.isEnglishLocale()) {
+                "Offline public holiday (${region.labelEn})"
+            } else {
+                "Gesetzlicher Feiertag – lokal berechnet (${region.labelDe})"
+            },
+            startMillis = startMs,
+            endMillis = endMs,
+            isAllDay = true,
+            recurrenceRule = "",
+            pendingSyncAction = SyncAction.SYNCED,
+            source = CalendarSource.HOLIDAY,
+            isReadOnly = true
+        )
+    }
+
     fun occurrencesForRange(
         region: HolidayRegion,
         rangeStart: CalDate,
@@ -188,34 +236,13 @@ object HolidayProvider {
         for (y in rangeStart.year..rangeEnd.year) {
             for (h in holidaysForYear(y, region)) {
                 if (h.date in rangeStart..rangeEnd) {
-                    val startMs = h.date.toEpochMillis(0, 0)
-                    val endMs = h.date.toEpochMillis(23, 59)
-                    val title = h.localizedTitle()
-                    val event = UnifiedEvent(
-                        id = "holiday_${region.name}_${h.date.toIsoString()}",
-                        unifiedCalendarId = HOLIDAY_CALENDAR_ID,
-                        uid = "holiday-${region.name}-${h.date.toIsoString()}",
-                        title = title,
-                        location = region.displayLabel(),
-                        description = if (CalDate.isEnglishLocale()) {
-                            "Offline public holiday (${region.labelEn})"
-                        } else {
-                            "Gesetzlicher Feiertag – lokal berechnet (${region.labelDe})"
-                        },
-                        startMillis = startMs,
-                        endMillis = endMs,
-                        isAllDay = true,
-                        recurrenceRule = "",
-                        pendingSyncAction = SyncAction.SYNCED,
-                        source = CalendarSource.HOLIDAY,
-                        isReadOnly = true
-                    )
+                    val event = toUnifiedEvent(region, h)
                     out.add(
                         UnifiedOccurrence(
                             event = event,
                             occurrenceDate = h.date,
-                            startMillis = startMs,
-                            endMillis = endMs,
+                            startMillis = event.startMillis,
+                            endMillis = event.endMillis,
                             calendarColorHex = HOLIDAY_COLOR_HEX,
                             calendarName = calName
                         )

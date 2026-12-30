@@ -44,12 +44,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -190,7 +192,9 @@ fun DayTimelineScreen(
 ) {
     val ext = LocalKalenderColors.current
     val haptics = LocalHapticFeedback.current
+    val en = CalDate.isEnglishLocale()
     val today = CalDate.today()
+    var pendingSeriesMove by remember { mutableStateOf<Triple<UnifiedEvent, Long, Long>?>(null) }
     val anchorDate = remember { today }
     val weekStart = selectedDate.startOfWeek(firstDayMonday)
     val weekDays = (0 until 7).map { weekStart.plusDays(it) }
@@ -545,7 +549,9 @@ fun DayTimelineScreen(
                             val blockHeight = ((block.durationMinutes / 60f) * HOUR_HEIGHT).coerceAtLeast(28.dp)
                             val color = Color(occ.calendarColorHex)
                             val interaction = remember { MutableInteractionSource() }
-                            val canDrag = !occ.event.isReadOnly
+                            val isSingleDayEvent = CalDate.fromEpochMillis(occ.event.startMillis) ==
+                                CalDate.fromEpochMillis((occ.event.endMillis - 1L).coerceAtLeast(occ.event.startMillis))
+                            val canDrag = !occ.event.isReadOnly && isSingleDayEvent
 
                             var isDragging by remember { mutableStateOf(false) }
                             var rawDragPx by remember { mutableFloatStateOf(0f) }
@@ -617,18 +623,26 @@ fun DayTimelineScreen(
                                                             }
                                                         },
                                                         onDragEnd = {
-                                                            val finalDelta = ((block.startMinutes + snappedDeltaMinutes)
-                                                                .coerceIn(0, 24 * 60 - 15) - block.startMinutes)
+                                                            val finalStartMin = (block.startMinutes + snappedDeltaMinutes)
+                                                                .coerceIn(0, 24 * 60 - 15)
+                                                            val finalDelta = finalStartMin - block.startMinutes
                                                             isDragging = false
                                                             rawDragPx = 0f
                                                             snappedDeltaMinutes = 0
                                                             if (finalDelta != 0) {
-                                                                val deltaMs = finalDelta * 60_000L
-                                                                currentOnRescheduleEvent(
-                                                                    occ.event,
-                                                                    occ.event.startMillis + deltaMs,
-                                                                    occ.event.endMillis + deltaMs
+                                                                val durationMs = (occ.event.endMillis - occ.event.startMillis)
+                                                                    .coerceAtLeast(15 * 60_000L)
+                                                                val baseDate = CalDate.fromEpochMillis(occ.event.startMillis)
+                                                                val newStart = baseDate.toEpochMillis(
+                                                                    finalStartMin / 60,
+                                                                    finalStartMin % 60
                                                                 )
+                                                                val newEnd = newStart + durationMs
+                                                                if (occ.event.recurrenceRule.isNotBlank()) {
+                                                                    pendingSeriesMove = Triple(occ.event, newStart, newEnd)
+                                                                } else {
+                                                                    currentOnRescheduleEvent(occ.event, newStart, newEnd)
+                                                                }
                                                             }
                                                         },
                                                         onDragCancel = {
@@ -752,5 +766,43 @@ fun DayTimelineScreen(
                 }
             }
         }
+    }
+
+    pendingSeriesMove?.let { (ev, newStart, newEnd) ->
+        val newTime = CalTime.fromEpochMillis(newStart).format24h()
+        AlertDialog(
+            onDismissRequest = { pendingSeriesMove = null },
+            title = {
+                Text(if (en) "Move recurring series?" else "Terminserie verschieben?")
+            },
+            text = {
+                Text(
+                    if (en) {
+                        "Moving \"${ev.title}\" to $newTime will update all occurrences in this series."
+                    } else {
+                        "Das Verschieben von „${ev.title}“ auf $newTime Uhr gilt für alle Termine dieser Serie."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingSeriesMove = null
+                        currentOnRescheduleEvent(ev, newStart, newEnd)
+                    }
+                ) {
+                    Text(
+                        text = if (en) "Move series" else "Serie verschieben",
+                        color = ext.accentRed,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingSeriesMove = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
     }
 }

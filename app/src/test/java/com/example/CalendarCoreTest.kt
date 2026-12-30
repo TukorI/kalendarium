@@ -18,12 +18,18 @@ import com.example.domain.RecurrencePreset
 import com.example.domain.ReminderOption
 import com.example.domain.UnifiedCalendar
 import com.example.domain.UnifiedEvent
+import com.example.domain.UnifiedOccurrence
+import com.example.domain.birthYear
+import com.example.domain.formatDisplayTitle
+import com.example.domain.isBirthday
 import com.example.ui.screens.layoutDayTimedOccurrences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.TimeZone
 
 class CalendarCoreTest {
 
@@ -666,5 +672,213 @@ class CalendarCoreTest {
         val parsed0 = ICalendarCodec.parseVEvents(ics0).first()
         assertEquals(0, parsed0.reminderMinutes)
         assertEquals(ReminderOption.AT_TIME, ReminderOption.fromMinutes(parsed0.reminderMinutes))
+    }
+
+    @Test
+    fun `ics omitting VALARM yields null reminderMinutes so cleared reminders sync`() {
+        val ics = """
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            BEGIN:VEVENT
+            UID:no-alarm-1
+            DTSTART:20261229T100000Z
+            DTEND:20261229T110000Z
+            SUMMARY:Kein Alarm
+            END:VEVENT
+            END:VCALENDAR
+        """.trimIndent()
+
+        val parsed = ICalendarCodec.parseVEvents(ics).first()
+        assertNull(parsed.reminderMinutes)
+    }
+
+    @Test
+    fun `ics EXDATE roundtrip and recurrence expander skip excluded dates`() {
+        val start = CalDate(2026, 12, 1).toEpochMillis(9, 0)
+        val end = CalDate(2026, 12, 1).toEpochMillis(10, 0)
+        val original = EventEntity(
+            id = 501L,
+            calendarId = 1L,
+            uid = "exdate-series",
+            title = "Daily Standup",
+            startMillis = start,
+            endMillis = end,
+            recurrenceRule = "FREQ=DAILY;COUNT=4",
+            exDates = "2026-12-02,2026-12-04"
+        )
+        val ics = ICalendarCodec.serializeEvent(original)
+        assertTrue(ics.contains("EXDATE:"))
+        val parsed = ICalendarCodec.parseVEvents(ics).first()
+        assertEquals("2026-12-02,2026-12-04", parsed.exDates)
+
+        val lookup = mapOf(1L to ("Arbeit" to 0xFF0A84FFL))
+        val occurrences = EventRecurrenceExpander.expandEventsForRange(
+            events = listOf(original),
+            calendarLookup = lookup,
+            rangeStart = CalDate(2026, 12, 1),
+            rangeEnd = CalDate(2026, 12, 10)
+        )
+        // Total 4 instances (Dec 1,2,3,4), with Dec 2 & 4 excluded -> Dec 1 & Dec 3 remain
+        assertEquals(
+            listOf(CalDate(2026, 12, 1), CalDate(2026, 12, 3)),
+            occurrences.map { it.occurrenceDate }
+        )
+    }
+
+    @Test
+    fun `birthday heuristics reject party titles and room numbers while calculating real ages`() {
+        val party = UnifiedEvent(
+            id = "e1",
+            unifiedCalendarId = "room_1",
+            uid = "u-party",
+            title = "Geburtstagsfeier bei Max",
+            location = "Raum 2024",
+            description = "Raum 2024 im Gebäude B",
+            startMillis = CalDate(2026, 5, 10).toEpochMillis(19, 0),
+            endMillis = CalDate(2026, 5, 10).toEpochMillis(23, 0),
+            isAllDay = false,
+            recurrenceRule = "",
+            pendingSyncAction = "SYNCED",
+            source = CalendarSource.LOCAL
+        )
+        assertFalse(party.isBirthday("Persönlich"))
+        assertNull(party.birthYear())
+
+        val birthday = UnifiedEvent(
+            id = "e2",
+            unifiedCalendarId = "room_1",
+            uid = "u-bday",
+            title = "Anna Geburtstag",
+            location = "",
+            description = "Geburtsjahr: 1995",
+            startMillis = CalDate(2020, 5, 10).toEpochMillis(0, 0),
+            endMillis = CalDate(2020, 5, 10).toEpochMillis(23, 59),
+            isAllDay = true,
+            recurrenceRule = "FREQ=YEARLY",
+            pendingSyncAction = "SYNCED",
+            source = CalendarSource.LOCAL
+        )
+        assertTrue(birthday.isBirthday("Persönlich"))
+        assertEquals(1995, birthday.birthYear())
+
+        val occ2026 = UnifiedOccurrence(
+            event = birthday,
+            occurrenceDate = CalDate(2026, 5, 10),
+            startMillis = CalDate(2026, 5, 10).toEpochMillis(0, 0),
+            endMillis = CalDate(2026, 5, 10).toEpochMillis(23, 59),
+            calendarColorHex = 0xFFFF2D55L,
+            calendarName = "Persönlich"
+        )
+        assertTrue(occ2026.formatDisplayTitle().contains("31"))
+    }
+
+    @Test
+    fun `holidayProvider virtual calendar and exportable events cover region years`() {
+        val vCal = HolidayProvider.virtualCalendar(HolidayRegion.DE_BY)
+        assertTrue(vCal.isReadOnly)
+        assertEquals(CalendarSource.HOLIDAY, vCal.source)
+
+        val events2026 = HolidayProvider.eventsForYears(HolidayRegion.DE_BY, setOf(2026))
+        assertTrue(events2026.any { it.uid.contains("2026") && it.isAllDay })
+        assertTrue(events2026.all { it.unifiedCalendarId == vCal.id })
+    }
+
+    @Test
+    fun `recurrence expander preserves local wall-clock hour across DST spring-forward`() {
+        val prevTz = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Europe/Berlin"))
+            // 2026-03-29 is Europe/Berlin spring-forward (CET -> CEST)
+            val startMar28 = CalDate(2026, 3, 28).toEpochMillis(9, 0)
+            val endMar28 = CalDate(2026, 3, 28).toEpochMillis(10, 0)
+            val daily = EventEntity(
+                id = 601L,
+                calendarId = 1L,
+                uid = "dst-test",
+                title = "Morgenrunde",
+                startMillis = startMar28,
+                endMillis = endMar28,
+                recurrenceRule = "FREQ=DAILY;COUNT=3"
+            )
+            val occurrences = EventRecurrenceExpander.expandEventsForRange(
+                events = listOf(daily),
+                calendarLookup = mapOf(1L to ("Arbeit" to 0xFF0A84FFL)),
+                rangeStart = CalDate(2026, 3, 28),
+                rangeEnd = CalDate(2026, 3, 30)
+            )
+            assertEquals(3, occurrences.size)
+            occurrences.forEach { occ ->
+                assertEquals(CalTime(9, 0), CalTime.fromEpochMillis(occ.startMillis))
+                assertEquals(CalTime(10, 0), CalTime.fromEpochMillis(occ.endMillis))
+            }
+        } finally {
+            TimeZone.setDefault(prevTz)
+        }
+    }
+
+    @Test
+    fun `ics ignores positive VALARM trigger duration after start`() {
+        val ics = """
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            BEGIN:VEVENT
+            UID:pos-alarm-1
+            DTSTART:20261229T100000Z
+            DTEND:20261229T110000Z
+            SUMMARY:Nachlauf-Alarm
+            BEGIN:VALARM
+            ACTION:DISPLAY
+            TRIGGER:+PT15M
+            END:VALARM
+            END:VEVENT
+            END:VCALENDAR
+        """.trimIndent()
+
+        val parsed = ICalendarCodec.parseVEvents(ics).first()
+        assertNull(parsed.reminderMinutes)
+    }
+
+    @Test
+    fun `holidayProvider virtualCalendar preserves explicit visibility state`() {
+        val hidden = HolidayProvider.virtualCalendar(HolidayRegion.DE_ALL, isVisible = false)
+        assertFalse(hidden.isVisible)
+        assertTrue(hidden.isReadOnly)
+
+        val visible = HolidayProvider.virtualCalendar(HolidayRegion.DE_ALL, isVisible = true)
+        assertTrue(visible.isVisible)
+    }
+
+    @Test
+    fun `recurrence expander preserves trailing multi-day daily occurrence when fast-forwarding`() {
+        // Multi-day all-day event (3 days long) repeating every 5 days starting in 2024
+        val start2024 = CalDate(2024, 1, 1).toEpochMillis(0, 0)
+        val end2024 = CalDate(2024, 1, 3).toEpochMillis(23, 59)
+        val multiDaily = EventEntity(
+            id = 701L,
+            calendarId = 1L,
+            uid = "multi-daily-ff",
+            title = "3-Tage-Sprint",
+            startMillis = start2024,
+            endMillis = end2024,
+            isAllDay = true,
+            recurrenceRule = "FREQ=DAILY;INTERVAL=5"
+        )
+        // Find an actual occurrence start after 2026-12-01 and probe starting on its 2nd day
+        val probe = EventRecurrenceExpander.expandEventsForRange(
+            events = listOf(multiDaily),
+            calendarLookup = mapOf(1L to ("Arbeit" to 0xFF0A84FFL)),
+            rangeStart = CalDate(2026, 12, 1),
+            rangeEnd = CalDate(2026, 12, 10)
+        )
+        val firstOccStart = probe.first().occurrenceDate
+        val secondDay = firstOccStart.plusDays(1)
+        val tailOnly = EventRecurrenceExpander.expandEventsForRange(
+            events = listOf(multiDaily),
+            calendarLookup = mapOf(1L to ("Arbeit" to 0xFF0A84FFL)),
+            rangeStart = secondDay,
+            rangeEnd = secondDay
+        )
+        assertEquals(1, tailOnly.size)
+        assertEquals(secondDay, tailOnly.first().occurrenceDate)
     }
 }

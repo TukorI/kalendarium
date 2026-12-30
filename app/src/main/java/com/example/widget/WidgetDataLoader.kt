@@ -52,8 +52,9 @@ object WidgetDataLoader {
                     endMillis = ev.endMillis,
                     isAllDay = ev.isAllDay,
                     recurrenceRule = ev.recurrenceRule,
+                    exDates = ev.exDates,
                     pendingSyncAction = ev.pendingSyncAction,
-                    source = CalendarSource.LOCAL,
+                    source = roomCalLookup["room_${ev.calendarId}"]?.source ?: CalendarSource.LOCAL,
                     localEventId = ev.id,
                     reminderMinutes = ev.reminderMinutes
                 )
@@ -71,11 +72,15 @@ object WidgetDataLoader {
                 sysSource.getSystemOccurrencesForRange(sysCals, sysEvents, today, rangeEnd)
             }.getOrDefault(emptyList())
 
-            val holidayOccs = HolidayProvider.occurrencesForRange(
-                region = prefs.holidayRegion,
-                rangeStart = today,
-                rangeEnd = rangeEnd
-            )
+            val holidayOccs = if (prefs.holidaysVisible) {
+                HolidayProvider.occurrencesForRange(
+                    region = prefs.holidayRegion,
+                    rangeStart = today,
+                    rangeEnd = rangeEnd
+                )
+            } else {
+                emptyList()
+            }
 
             val now = System.currentTimeMillis()
             (roomOccs + sysOccs + holidayOccs)

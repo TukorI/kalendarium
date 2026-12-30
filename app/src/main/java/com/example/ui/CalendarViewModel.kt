@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CalendarRepository
+import com.example.data.RemoteWriteOutcome
 import com.example.data.caldav.ICalendarCodec
 import com.example.data.local.AppDatabase
 import com.example.data.local.CalDavAccountEntity
@@ -21,6 +22,7 @@ import com.example.domain.HolidayRegion
 import com.example.domain.UnifiedCalendar
 import com.example.domain.UnifiedEvent
 import com.example.domain.UnifiedOccurrence
+import com.example.domain.isBirthday
 import com.example.notifications.ReminderScheduler
 import com.example.sync.CalDavSyncScheduler
 import com.example.widget.WidgetUpdater
@@ -45,6 +47,7 @@ enum class CalendarViewMode {
 
 data class CalendarUiState(
     val viewMode: CalendarViewMode = CalendarViewMode.MONTH,
+    val dayReturnMode: CalendarViewMode = CalendarViewMode.MONTH,
     val selectedDate: CalDate = CalDate.today(),
     val visibleMonth: CalDate = CalDate.today().startOfMonth(),
     val visibleYear: Int = CalDate.today().year,
@@ -68,6 +71,7 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
     private val systemSource = SystemCalendarDataSource(application)
 
     private val viewMode = MutableStateFlow(CalendarViewMode.MONTH)
+    private val dayReturnMode = MutableStateFlow(CalendarViewMode.MONTH)
     private val selectedDate = MutableStateFlow(CalDate.today())
     private val visibleMonth = MutableStateFlow(CalDate.today().startOfMonth())
     private val visibleYear = MutableStateFlow(CalDate.today().year)
@@ -104,11 +108,12 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
 
     private val navState = combine(
         viewMode,
+        dayReturnMode,
         selectedDate,
         visibleMonth,
         visibleYear
-    ) { mode, sel, month, year ->
-        NavSnapshot(mode, sel, month, year)
+    ) { mode, returnMode, sel, month, year ->
+        NavSnapshot(mode, returnMode, sel, month, year)
     }
 
     private val syncState = combine(isSyncing, statusMessage) { syncing, msg ->
@@ -169,6 +174,7 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                 endMillis = ev.endMillis,
                 isAllDay = ev.isAllDay,
                 recurrenceRule = ev.recurrenceRule,
+                exDates = ev.exDates,
                 pendingSyncAction = ev.pendingSyncAction,
                 source = parentCal?.source ?: CalendarSource.LOCAL,
                 localEventId = ev.id,
@@ -177,8 +183,23 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
             )
         }
 
-        val allCalendars = sysCals + unifiedRoomCals
-        val allEvents = (sysEvents + unifiedRoomEvents).sortedBy { it.startMillis }
+        val holidayCalendar = if (prefs.holidayRegion != HolidayRegion.NONE) {
+            listOf(HolidayProvider.virtualCalendar(prefs.holidayRegion, isVisible = prefs.holidaysVisible))
+        } else {
+            emptyList()
+        }
+        val holidayEvents = if (prefs.holidayRegion != HolidayRegion.NONE && prefs.holidaysVisible) {
+            val baseYear = CalDate.today().year
+            HolidayProvider.eventsForYears(
+                region = prefs.holidayRegion,
+                years = setOf(baseYear - 1, baseYear, baseYear + 1, nav.visibleYear)
+            )
+        } else {
+            emptyList()
+        }
+
+        val allCalendars = sysCals + unifiedRoomCals + holidayCalendar
+        val allEvents = (sysEvents + unifiedRoomEvents + holidayEvents).sortedBy { it.startMillis }
         val roomCalMap = unifiedRoomCals.associateBy { it.id }
 
         val (rangeStart, rangeEnd) = when (nav.mode) {
@@ -220,7 +241,10 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
             )
         } else emptyList()
 
-        val holidayOccurrences = if (nav.mode != CalendarViewMode.YEAR && prefs.holidayRegion != HolidayRegion.NONE) {
+        val holidayOccurrences = if (nav.mode != CalendarViewMode.YEAR &&
+            prefs.holidayRegion != HolidayRegion.NONE &&
+            prefs.holidaysVisible
+        ) {
             HolidayProvider.occurrencesForRange(
                 region = prefs.holidayRegion,
                 rangeStart = rangeStart,
@@ -236,6 +260,7 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
 
         CalendarUiState(
             viewMode = nav.mode,
+            dayReturnMode = nav.dayReturnMode,
             selectedDate = nav.selectedDate,
             visibleMonth = nav.visibleMonth,
             visibleYear = nav.visibleYear,
@@ -284,10 +309,26 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setViewMode(mode: CalendarViewMode) {
+        if (mode == CalendarViewMode.DAY && viewMode.value != CalendarViewMode.DAY) {
+            dayReturnMode.value = if (viewMode.value == CalendarViewMode.WEEK) {
+                CalendarViewMode.WEEK
+            } else {
+                CalendarViewMode.MONTH
+            }
+        }
         viewMode.value = mode
         if (mode == CalendarViewMode.YEAR) {
             visibleYear.value = visibleMonth.value.year
         }
+    }
+
+    fun navigateBackFromDayView() {
+        val target = if (dayReturnMode.value == CalendarViewMode.WEEK) {
+            CalendarViewMode.WEEK
+        } else {
+            CalendarViewMode.MONTH
+        }
+        viewMode.value = target
     }
 
     fun selectDate(date: CalDate, switchToDayView: Boolean = false) {
@@ -295,6 +336,13 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         visibleMonth.value = date.startOfMonth()
         visibleYear.value = date.year
         if (switchToDayView) {
+            if (viewMode.value != CalendarViewMode.DAY) {
+                dayReturnMode.value = if (viewMode.value == CalendarViewMode.WEEK) {
+                    CalendarViewMode.WEEK
+                } else {
+                    CalendarViewMode.MONTH
+                }
+            }
             viewMode.value = CalendarViewMode.DAY
         }
     }
@@ -396,7 +444,9 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                         repository.setCalendarVisibility(it, visible)
                     }
                 }
-                CalendarSource.HOLIDAY -> Unit
+                CalendarSource.HOLIDAY -> {
+                    prefsRepository.setHolidaysVisible(visible)
+                }
             }
             refreshBackgroundArtifacts()
         }
@@ -432,7 +482,7 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         recurrenceRule: String,
         reminderMinutes: Int?,
         triggerSystemRefresh: Boolean
-    ): Result<Unit> {
+    ): Result<RemoteWriteOutcome> {
         return when (targetCalendar.source) {
             CalendarSource.HOLIDAY -> {
                 Result.failure(IllegalStateException("Read-only holiday calendar"))
@@ -440,7 +490,10 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
             CalendarSource.SYSTEM_DAVX5 -> {
                 val sysCalId = targetCalendar.systemCalendarId
                 if (sysCalId == null) {
-                    Result.failure(IllegalStateException("Systemkalender nicht gefunden."))
+                    val en = CalDate.isEnglishLocale()
+                    Result.failure(
+                        IllegalStateException(if (en) "System calendar not found." else "Systemkalender nicht gefunden.")
+                    )
                 } else {
                     val existingSysId = if (existingEvent?.source == CalendarSource.SYSTEM_DAVX5) {
                         existingEvent.systemEventId
@@ -456,7 +509,7 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                         isAllDay = isAllDay,
                         recurrenceRule = recurrenceRule,
                         reminderMinutes = reminderMinutes
-                    ).also { result ->
+                    ).map { RemoteWriteOutcome() }.also { result ->
                         if (result.isSuccess && existingEvent != null && existingEvent.source != CalendarSource.SYSTEM_DAVX5) {
                             existingEvent.localEventId?.let { repository.deleteEvent(it) }
                         }
@@ -469,7 +522,10 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
             CalendarSource.LOCAL, CalendarSource.CALDAV_DIRECT -> {
                 val localCalId = targetCalendar.localCalendarId
                 if (localCalId == null) {
-                    Result.failure(IllegalStateException("Kalender nicht gefunden."))
+                    val en = CalDate.isEnglishLocale()
+                    Result.failure(
+                        IllegalStateException(if (en) "Calendar not found." else "Kalender nicht gefunden.")
+                    )
                 } else {
                     val existingLocalId = if (existingEvent?.source != CalendarSource.SYSTEM_DAVX5) {
                         existingEvent?.localEventId
@@ -484,7 +540,8 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                         endMillis = endMillis,
                         isAllDay = isAllDay,
                         recurrenceRule = recurrenceRule,
-                        reminderMinutes = reminderMinutes
+                        reminderMinutes = reminderMinutes,
+                        exDates = existingEvent?.exDates
                     ).also { result ->
                         if (result.isSuccess && existingEvent != null && existingEvent.source == CalendarSource.SYSTEM_DAVX5) {
                             existingEvent.systemEventId?.let { systemSource.deleteSystemEvent(it) }
@@ -529,8 +586,11 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
             }
             val en = CalDate.isEnglishLocale()
             statusMessage.value = res.fold(
-                onSuccess = {
-                    if (existingEvent == null) {
+                onSuccess = { outcome ->
+                    if (!outcome.isRemoteSynced) {
+                        if (en) "Saved locally · CalDAV sync failed (${outcome.warning ?: "offline"})"
+                        else "Lokal gespeichert · CalDAV-Sync ausstehend (${outcome.warning ?: "offline"})"
+                    } else if (existingEvent == null) {
                         if (en) "Event saved" else "Termin gespeichert"
                     } else {
                         if (en) "Event updated" else "Termin aktualisiert"
@@ -564,8 +624,62 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
             val en = CalDate.isEnglishLocale()
             val newTime = com.example.domain.CalTime.fromEpochMillis(newStartMillis).format24h()
             statusMessage.value = res.fold(
-                onSuccess = { if (en) "Moved to $newTime" else "Verschoben auf $newTime Uhr" },
+                onSuccess = { outcome ->
+                    if (!outcome.isRemoteSynced) {
+                        if (en) "Moved locally to $newTime · CalDAV sync pending"
+                        else "Lokal verschoben auf $newTime Uhr · CalDAV-Sync ausstehend"
+                    } else {
+                        if (en) "Moved to $newTime" else "Verschoben auf $newTime Uhr"
+                    }
+                },
                 onFailure = { it.localizedMessage ?: if (en) "Could not move event" else "Verschieben fehlgeschlagen" }
+            )
+        }
+    }
+
+    fun deleteSingleOccurrence(occurrence: UnifiedOccurrence) {
+        val event = occurrence.event
+        if (event.isReadOnly || event.source == CalendarSource.HOLIDAY) return
+        val instanceStartDate = CalDate.fromEpochMillis(occurrence.startMillis)
+        viewModelScope.launch {
+            val res: Result<RemoteWriteOutcome> = when (event.source) {
+                CalendarSource.SYSTEM_DAVX5 -> {
+                    val sysId = event.systemEventId
+                    if (sysId != null) {
+                        systemSource.excludeSystemOccurrenceDate(
+                            systemEventId = sysId,
+                            occurrenceStartMillis = occurrence.startMillis,
+                            occurrenceDate = instanceStartDate,
+                            isAllDay = event.isAllDay
+                        ).map { RemoteWriteOutcome() }.also {
+                            permissionVersion.value += 1
+                        }
+                    } else Result.success(RemoteWriteOutcome())
+                }
+                CalendarSource.LOCAL, CalendarSource.CALDAV_DIRECT -> {
+                    val localId = event.localEventId
+                    if (localId != null) {
+                        repository.excludeOccurrenceDate(localId, instanceStartDate)
+                    } else {
+                        Result.success(RemoteWriteOutcome())
+                    }
+                }
+                CalendarSource.HOLIDAY -> Result.success(RemoteWriteOutcome())
+            }
+            if (res.isSuccess) {
+                refreshBackgroundArtifacts()
+            }
+            val en = CalDate.isEnglishLocale()
+            statusMessage.value = res.fold(
+                onSuccess = { outcome ->
+                    if (!outcome.isRemoteSynced) {
+                        if (en) "Occurrence removed locally · CalDAV sync pending"
+                        else "Einzeltermin lokal entfernt · CalDAV-Sync ausstehend"
+                    } else {
+                        if (en) "Occurrence removed" else "Einzeltermin entfernt"
+                    }
+                },
+                onFailure = { it.localizedMessage ?: if (en) "Failed to remove" else "Fehler beim Entfernen" }
             )
         }
     }
@@ -573,27 +687,34 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
     fun deleteEvent(event: UnifiedEvent) {
         if (event.source == CalendarSource.HOLIDAY) return
         viewModelScope.launch {
-            val res = when (event.source) {
+            val res: Result<RemoteWriteOutcome> = when (event.source) {
                 CalendarSource.SYSTEM_DAVX5 -> {
                     val sysId = event.systemEventId
                     if (sysId != null) {
-                        systemSource.deleteSystemEvent(sysId).also {
+                        systemSource.deleteSystemEvent(sysId).map { RemoteWriteOutcome() }.also {
                             permissionVersion.value += 1
                         }
-                    } else Result.success(Unit)
+                    } else Result.success(RemoteWriteOutcome())
                 }
                 CalendarSource.LOCAL, CalendarSource.CALDAV_DIRECT -> {
                     val localId = event.localEventId
-                    if (localId != null) repository.deleteEvent(localId) else Result.success(Unit)
+                    if (localId != null) repository.deleteEvent(localId) else Result.success(RemoteWriteOutcome())
                 }
-                CalendarSource.HOLIDAY -> Result.success(Unit)
+                CalendarSource.HOLIDAY -> Result.success(RemoteWriteOutcome())
             }
             if (res.isSuccess) {
                 refreshBackgroundArtifacts()
             }
             val en = CalDate.isEnglishLocale()
             statusMessage.value = res.fold(
-                onSuccess = { if (en) "Event deleted" else "Termin gelöscht" },
+                onSuccess = { outcome ->
+                    if (!outcome.isRemoteSynced) {
+                        if (en) "Deleted locally · server deletion pending"
+                        else "Lokal gelöscht · Server-Löschung ausstehend"
+                    } else {
+                        if (en) "Event deleted" else "Termin gelöscht"
+                    }
+                },
                 onFailure = { it.localizedMessage ?: if (en) "Failed to delete" else "Fehler beim Löschen" }
             )
         }
@@ -703,18 +824,39 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
 
     fun resolveUpcomingOccurrenceForEvent(event: UnifiedEvent): UnifiedOccurrence? {
         val baseDate = CalDate.fromEpochMillis(event.startMillis)
-        val today = CalDate.today()
-        if (event.recurrenceRule.isBlank()) {
-            return null
-        }
         val calMap = uiState.value.calendars.associateBy { it.id }
+        val cal = calMap[event.unifiedCalendarId]
+        if (event.recurrenceRule.isBlank()) {
+            return if (event.isBirthday(cal?.name)) {
+                UnifiedOccurrence(
+                    event = event,
+                    occurrenceDate = baseDate,
+                    startMillis = event.startMillis,
+                    endMillis = event.endMillis,
+                    calendarColorHex = cal?.colorHex ?: 0xFFFF2D55L,
+                    calendarName = cal?.name ?: if (CalDate.isEnglishLocale()) "Calendar" else "Kalender"
+                )
+            } else {
+                null
+            }
+        }
+        val now = System.currentTimeMillis()
+        val today = CalDate.today()
         val searchStart = if (baseDate < today) today else baseDate
-        return EventRecurrenceExpander.expandUnifiedForRange(
+        val upcoming = EventRecurrenceExpander.expandUnifiedForRange(
             events = listOf(event),
             calendarLookup = calMap,
             rangeStart = searchStart,
-            rangeEnd = searchStart.plusYears(2)
-        ).firstOrNull()
+            rangeEnd = searchStart.plusYears(4)
+        ).firstOrNull { it.endMillis >= now }
+        if (upcoming != null) return upcoming
+
+        return EventRecurrenceExpander.expandUnifiedForRange(
+            events = listOf(event),
+            calendarLookup = calMap,
+            rangeStart = baseDate,
+            rangeEnd = today
+        ).lastOrNull()
     }
 
     fun exportCalendarIcs(calendar: UnifiedCalendar, onResult: (Result<Pair<String, String>>) -> Unit) {
@@ -743,7 +885,24 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                     CalendarSource.LOCAL, CalendarSource.CALDAV_DIRECT -> {
                         repository.getEventsForLocalCalendar(calendar.localCalendarId ?: 0L)
                     }
-                    CalendarSource.HOLIDAY -> emptyList()
+                    CalendarSource.HOLIDAY -> {
+                        val region = uiState.value.preferences.holidayRegion
+                        val baseYear = CalDate.today().year
+                        HolidayProvider.eventsForYears(region, setOf(baseYear, baseYear + 1))
+                            .map { ue ->
+                                EventEntity(
+                                    calendarId = 0L,
+                                    uid = ue.uid,
+                                    title = ue.title,
+                                    location = ue.location,
+                                    description = ue.description,
+                                    startMillis = ue.startMillis,
+                                    endMillis = ue.endMillis,
+                                    isAllDay = true,
+                                    pendingSyncAction = SyncAction.SYNCED
+                                )
+                            }
+                    }
                 }
                 val ics = ICalendarCodec.serializeCalendar(calendar.name, eventsForCal)
                 val safeName = calendar.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "kalender" }
@@ -763,6 +922,7 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
 
     private data class NavSnapshot(
         val mode: CalendarViewMode,
+        val dayReturnMode: CalendarViewMode,
         val selectedDate: CalDate,
         val visibleMonth: CalDate,
         val visibleYear: Int

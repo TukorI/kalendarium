@@ -162,10 +162,13 @@ fun WeekViewScreen(
     ) {
         // Week range header bar
         val weekEnd = selectedWeekStart.plusDays(6)
-        val headerRangeText = if (selectedWeekStart.month == weekEnd.month) {
-            "${selectedWeekStart.monthNameFull()} ${selectedWeekStart.year}"
-        } else {
-            "${selectedWeekStart.monthNameShort()} – ${weekEnd.monthNameShort()} ${weekEnd.year}"
+        val headerRangeText = when {
+            selectedWeekStart.month == weekEnd.month ->
+                "${selectedWeekStart.monthNameFull()} ${selectedWeekStart.year}"
+            selectedWeekStart.year == weekEnd.year ->
+                "${selectedWeekStart.monthNameShort()} – ${weekEnd.monthNameShort()} ${weekEnd.year}"
+            else ->
+                "${selectedWeekStart.monthNameShort()} ${selectedWeekStart.year} – ${weekEnd.monthNameShort()} ${weekEnd.year}"
         }
         Row(
             modifier = Modifier

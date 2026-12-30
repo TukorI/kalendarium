@@ -64,6 +64,7 @@ import com.example.ui.theme.LocalKalenderColors
 @Composable
 fun KalendariumTopBar(
     viewMode: CalendarViewMode,
+    dayReturnMode: CalendarViewMode = CalendarViewMode.MONTH,
     visibleMonth: CalDate,
     visibleYear: Int,
     monthSplitMode: Boolean,
@@ -179,6 +180,7 @@ fun KalendariumTopBar(
                     }
                     CalendarViewMode.DAY -> {
                         val interaction = remember { MutableInteractionSource() }
+                        val backToWeek = dayReturnMode == CalendarViewMode.WEEK
                         Row(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -195,12 +197,14 @@ fun KalendariumTopBar(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                contentDescription = stringResource(R.string.cd_to_month_view),
+                                contentDescription = stringResource(
+                                    if (backToWeek) R.string.cd_to_week_view else R.string.cd_to_month_view
+                                ),
                                 tint = ext.accentRed,
                                 modifier = Modifier.size(26.dp)
                             )
                             Text(
-                                text = month.monthNameShort(),
+                                text = if (backToWeek) stringResource(R.string.week_view_label) else month.monthNameShort(),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = ext.accentRed,
                                 fontWeight = FontWeight.Medium

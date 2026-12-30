@@ -83,8 +83,14 @@ object EventRecurrenceExpander {
                     0
                 }
                 val startTime = CalTime.fromEpochMillis(event.startMillis)
+                val exDateSet = event.exDates
+                    .split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
 
                 fun emitOccurrence(occurrenceStart: CalDate) {
+                    if (occurrenceStart.toIsoString() in exDateSet) return
                     val occStartMillis = if (event.isAllDay) {
                         occurrenceStart.toEpochMillis(0, 0)
                     } else {
@@ -163,6 +169,11 @@ object EventRecurrenceExpander {
 
                     // For infinite recurrences without COUNT, fast-forward stepIndex close to rangeStart
                     // so historical events from years ago are never dropped and day-of-month never drifts
+                    val spanDays = if (event.isAllDay) {
+                        allDaySpanDays
+                    } else {
+                        ((durationMillis - 1L).coerceAtLeast(0L) / 86_400_000L).toInt()
+                    }
                     var stepIndex = 0
                     if (!hasExplicitCount && baseStartDate < rangeStart) {
                         val skips = when (freq) {
@@ -176,8 +187,12 @@ object EventRecurrenceExpander {
                             RecurrenceFrequency.YEARLY -> ((rangeStart.year - baseStartDate.year) / interval).coerceAtLeast(0)
                             RecurrenceFrequency.NONE -> 0
                         }
-                        if (skips > 1) {
-                            stepIndex = skips - 1
+                        val lookbackSteps = when (freq) {
+                            RecurrenceFrequency.DAILY -> maxOf(1, (spanDays + interval - 1) / interval + 1)
+                            else -> 1
+                        }
+                        if (skips > lookbackSteps) {
+                            stepIndex = skips - lookbackSteps
                         }
                     }
 
@@ -252,6 +267,7 @@ object EventRecurrenceExpander {
                 endMillis = ev.endMillis,
                 isAllDay = ev.isAllDay,
                 recurrenceRule = ev.recurrenceRule,
+                exDates = ev.exDates,
                 pendingSyncAction = ev.pendingSyncAction,
                 source = CalendarSource.LOCAL,
                 localEventId = ev.id,

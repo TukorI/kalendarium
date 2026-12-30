@@ -31,6 +31,7 @@ data class UserPreferences(
     val monthSplitMode: Boolean = true,
     val hiddenSystemCalendarIds: Set<Long> = emptySet(),
     val holidayRegion: HolidayRegion = HolidayRegion.NONE,
+    val holidaysVisible: Boolean = true,
     val calDavSyncIntervalHours: Int = 0
 )
 
@@ -44,6 +45,7 @@ class PreferencesRepository(private val context: Context) {
         val MONTH_SPLIT_MODE = booleanPreferencesKey("month_split_mode")
         val HIDDEN_SYS_CALS = stringSetPreferencesKey("hidden_system_calendar_ids")
         val HOLIDAY_REGION = stringPreferencesKey("holiday_region")
+        val HOLIDAYS_VISIBLE = booleanPreferencesKey("holidays_visible")
         val CALDAV_SYNC_INTERVAL_HOURS = intPreferencesKey("caldav_sync_interval_hours")
     }
 
@@ -66,6 +68,7 @@ class PreferencesRepository(private val context: Context) {
             monthSplitMode = prefs[Keys.MONTH_SPLIT_MODE] ?: true,
             hiddenSystemCalendarIds = hiddenIds,
             holidayRegion = holidayRegion,
+            holidaysVisible = prefs[Keys.HOLIDAYS_VISIBLE] ?: true,
             calDavSyncIntervalHours = prefs[Keys.CALDAV_SYNC_INTERVAL_HOURS] ?: 0
         )
     }
@@ -102,7 +105,14 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setHolidayRegion(region: HolidayRegion) {
-        context.dataStore.edit { it[Keys.HOLIDAY_REGION] = region.name }
+        context.dataStore.edit {
+            it[Keys.HOLIDAY_REGION] = region.name
+            it[Keys.HOLIDAYS_VISIBLE] = true
+        }
+    }
+
+    suspend fun setHolidaysVisible(visible: Boolean) {
+        context.dataStore.edit { it[Keys.HOLIDAYS_VISIBLE] = visible }
     }
 
     suspend fun setCalDavSyncIntervalHours(hours: Int) {

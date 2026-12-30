@@ -19,7 +19,7 @@ class CalDavSyncWorker(
             val repo = CalendarRepository(dao)
             val accounts = repo.getAllAccounts()
             if (accounts.isNotEmpty()) {
-                repo.syncAllAccounts()
+                repo.syncAllAccounts().getOrThrow()
             }
             ReminderScheduler.rescheduleAll(applicationContext)
             WidgetUpdater.refreshAll(applicationContext)

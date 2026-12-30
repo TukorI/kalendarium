@@ -40,10 +40,11 @@ class KalendariumAgendaWidget : AppWidgetProvider() {
 
                     val openIntent = Intent(context, MainActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        putExtra(MainActivity.EXTRA_OPEN_DATE_ISO, today.toIsoString())
                     }
                     val openPi = PendingIntent.getActivity(
                         context,
-                        1001,
+                        1000 + appWidgetId,
                         openIntent,
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     )
@@ -93,6 +94,18 @@ class KalendariumAgendaWidget : AppWidgetProvider() {
                                 }
                                 views.setTextViewText(metaId, "$dayPrefix · $timePart")
                                 views.setInt(barIds[idx], "setBackgroundColor", occ.calendarColorHex.toInt())
+
+                                val rowIntent = Intent(context, MainActivity::class.java).apply {
+                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                    putExtra(MainActivity.EXTRA_OPEN_DATE_ISO, occ.occurrenceDate.toIsoString())
+                                }
+                                val rowPi = PendingIntent.getActivity(
+                                    context,
+                                    2000 + appWidgetId * 10 + idx,
+                                    rowIntent,
+                                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                                )
+                                views.setOnClickPendingIntent(rowId, rowPi)
                             }
                         }
                     }

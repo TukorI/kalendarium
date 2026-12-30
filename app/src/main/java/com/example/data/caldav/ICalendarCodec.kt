@@ -3,6 +3,7 @@ package com.example.data.caldav
 import com.example.data.local.EventEntity
 import com.example.data.local.SyncAction
 import com.example.domain.CalDate
+import com.example.domain.CalTime
 import com.example.domain.RecurrenceFrequency
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -20,6 +21,7 @@ data class ParsedVEvent(
     val endMillis: Long,
     val isAllDay: Boolean,
     val recurrenceRule: String,
+    val exDates: String = "",
     val reminderMinutes: Int? = null
 )
 
@@ -136,7 +138,8 @@ object ICalendarCodec {
             sb.append("DTEND:").append(formatUtcTimestamp(safeEnd)).append("\r\n")
         }
 
-        sb.append("SUMMARY:").append(escapeText(event.title.ifBlank { "Ohne Titel" })).append("\r\n")
+        val untitled = if (CalDate.isEnglishLocale()) "Untitled" else "Ohne Titel"
+        sb.append("SUMMARY:").append(escapeText(event.title.ifBlank { untitled })).append("\r\n")
         if (event.location.isNotBlank()) {
             sb.append("LOCATION:").append(escapeText(event.location)).append("\r\n")
         }
@@ -146,6 +149,23 @@ object ICalendarCodec {
         val cleanRule = event.recurrenceRule.trim()
         if (cleanRule.isNotEmpty() && RecurrenceFrequency.fromRRule(cleanRule) != RecurrenceFrequency.NONE) {
             sb.append("RRULE:").append(cleanRule).append("\r\n")
+            val parsedExDates = parseExDateList(event.exDates)
+            if (parsedExDates.isNotEmpty()) {
+                if (event.isAllDay) {
+                    sb.append("EXDATE;VALUE=DATE:")
+                        .append(parsedExDates.joinToString(",") { formatDateOnly(it) })
+                        .append("\r\n")
+                } else {
+                    val startWallTime = CalTime.fromEpochMillis(event.startMillis)
+                    sb.append("EXDATE:")
+                        .append(
+                            parsedExDates.joinToString(",") { d ->
+                                formatUtcTimestamp(d.toEpochMillis(startWallTime.hour, startWallTime.minute))
+                            }
+                        )
+                        .append("\r\n")
+                }
+            }
         }
         val reminderMins = event.reminderMinutes
         if (reminderMins != null && reminderMins >= 0) {
@@ -167,7 +187,8 @@ object ICalendarCodec {
     private fun parseAlarmTriggerMinutes(raw: String): Int? {
         val upper = raw.trim().uppercase(Locale.US)
         if (upper == "PT0S" || upper == "PT0M" || upper == "-PT0S" || upper == "-PT0M") return 0
-        if (!upper.startsWith("-P") && !upper.startsWith("P")) return null
+        // Positive TRIGGER durations mean AFTER event start per RFC 5545; Kalendarium only models pre-event/at-time alerts
+        if (!upper.startsWith("-P")) return null
         var totalMins = 0
         Regex("(\\d+)W").find(upper)?.groupValues?.get(1)?.toIntOrNull()?.let { totalMins += it * 7 * 1440 }
         Regex("(\\d+)D").find(upper)?.groupValues?.get(1)?.toIntOrNull()?.let { totalMins += it * 1440 }
@@ -189,6 +210,7 @@ object ICalendarCodec {
         var startPair: Pair<String, String>? = null
         var endPair: Pair<String, String>? = null
         var status = ""
+        val exDatePairs = mutableListOf<Pair<String, String>>()
 
         for ((rawKey, rawVal) in props) {
             val baseKey = rawKey.substringBefore(';').uppercase(Locale.US)
@@ -198,6 +220,7 @@ object ICalendarCodec {
                 "LOCATION" -> location = unescapeText(rawVal)
                 "DESCRIPTION" -> description = unescapeText(rawVal)
                 "RRULE" -> rrule = rawVal.trim()
+                "EXDATE" -> exDatePairs.add(rawKey to rawVal.trim())
                 "DURATION" -> durationStr = rawVal.trim()
                 "DTSTART" -> startPair = rawKey to rawVal.trim()
                 "DTEND" -> endPair = rawKey to rawVal.trim()
@@ -240,17 +263,47 @@ object ICalendarCodec {
             rrule
         } else ""
 
+        val parsedExDates = linkedSetOf<String>()
+        for ((exKey, exRaw) in exDatePairs) {
+            for (token in exRaw.split(',')) {
+                val clean = token.trim()
+                if (clean.isEmpty()) continue
+                parseDateTime(exKey, clean)?.let { (ms, _) ->
+                    parsedExDates.add(CalDate.fromEpochMillis(ms).toIsoString())
+                }
+            }
+        }
+
+        val untitled = if (CalDate.isEnglishLocale()) "Untitled" else "Ohne Titel"
         return ParsedVEvent(
             uid = uid.ifBlank { UUID.randomUUID().toString() },
-            title = title.ifBlank { "Ohne Titel" },
+            title = title.ifBlank { untitled },
             location = location,
             description = description,
             startMillis = startMillis,
             endMillis = endMillis,
             isAllDay = isAllDay,
             recurrenceRule = normalizedRule,
+            exDates = parsedExDates.sorted().joinToString(","),
             reminderMinutes = reminderMinutes
         )
+    }
+
+    private fun parseExDateList(raw: String): List<CalDate> {
+        if (raw.isBlank()) return emptyList()
+        return raw.split(',')
+            .mapNotNull { token ->
+                val parts = token.trim().split('-')
+                if (parts.size != 3) return@mapNotNull null
+                val y = parts[0].toIntOrNull() ?: return@mapNotNull null
+                val m = parts[1].toIntOrNull() ?: return@mapNotNull null
+                val d = parts[2].toIntOrNull() ?: return@mapNotNull null
+                if (m !in 1..12) return@mapNotNull null
+                val maxD = CalDate(y, m, 1).daysInMonth()
+                if (d !in 1..maxD) null else CalDate(y, m, d)
+            }
+            .distinct()
+            .sorted()
     }
 
     private fun parseDurationMillis(duration: String): Long {

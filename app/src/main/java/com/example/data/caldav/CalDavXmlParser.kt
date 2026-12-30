@@ -121,7 +121,9 @@ object CalDavXmlParser {
                                 calendars.add(
                                     CalDavCalendarInfo(
                                         href = href,
-                                        displayName = displayName.ifBlank { "Kalender" },
+                                        displayName = displayName.ifBlank {
+                                            if (com.example.domain.CalDate.isEnglishLocale()) "Calendar" else "Kalender"
+                                        },
                                         colorHex = parseCssHexColor(colorStr),
                                         cTag = cTag,
                                         supportsVEvent = effectiveSupportsVEvent

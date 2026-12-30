@@ -109,12 +109,14 @@ fun CalendarsAndCalDavSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showNewLocalCalDialog by remember { mutableStateOf(false) }
     var showAddCalDavDialog by remember { mutableStateOf(false) }
+    var showImportTargetDialog by remember { mutableStateOf(false) }
     var pendingCalendarToDelete by remember { mutableStateOf<UnifiedCalendar?>(null) }
     var pendingAccountToDelete by remember { mutableStateOf<CalDavAccountEntity?>(null) }
 
     val systemCalendars = calendars.filter { it.source == CalendarSource.SYSTEM_DAVX5 }
     val localCalendars = calendars.filter { it.source == CalendarSource.LOCAL }
-    val writableFirst = calendars.firstOrNull { !it.isReadOnly }
+    val holidayCalendars = calendars.filter { it.source == CalendarSource.HOLIDAY }
+    val writableCalendars = calendars.filter { !it.isReadOnly }
 
     val syncTimeFmt = remember(en) {
         SimpleDateFormat(if (en) "MMM d, HH:mm" else "dd.MM. HH:mm", Locale.getDefault())
@@ -294,8 +296,14 @@ fun CalendarsAndCalDavSheet(
                         Text(if (en) "Local calendar" else "Lokaler Kalender")
                     }
                     OutlinedButton(
-                        enabled = writableFirst != null,
-                        onClick = { writableFirst?.let(onImportIcsClick) },
+                        enabled = writableCalendars.isNotEmpty(),
+                        onClick = {
+                            if (writableCalendars.size == 1) {
+                                onImportIcsClick(writableCalendars.first())
+                            } else if (writableCalendars.size > 1) {
+                                showImportTargetDialog = true
+                            }
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("import_ics_button")
@@ -412,6 +420,22 @@ fun CalendarsAndCalDavSheet(
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(if (en) "Add direct CalDAV account" else "Direktes CalDAV-Konto hinzufügen")
+                }
+
+                if (holidayCalendars.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(22.dp))
+                    SectionHeader(if (en) "PUBLIC HOLIDAYS (OFFLINE)" else "FEIERTAGE (OFFLINE)")
+                    GroupedFormCard(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        holidayCalendars.forEach { cal ->
+                            CalendarToggleRow(
+                                calendar = cal,
+                                en = en,
+                                onToggle = { onToggleVisibility(cal, !cal.isVisible) },
+                                onExport = { onExportIcsClick(cal) },
+                                onDelete = null
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -550,6 +574,56 @@ fun CalendarsAndCalDavSheet(
             },
             dismissButton = {
                 TextButton(onClick = { pendingAccountToDelete = null }) {
+                    Text(if (en) "Cancel" else "Abbrechen")
+                }
+            }
+        )
+    }
+
+    if (showImportTargetDialog) {
+        AlertDialog(
+            onDismissRequest = { showImportTargetDialog = false },
+            title = { Text(if (en) "Import .ics into calendar" else ".ics in Kalender importieren") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    writableCalendars.forEachIndexed { idx, cal ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    showImportTargetDialog = false
+                                    onImportIcsClick(cal)
+                                }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(cal.colorHex))
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(cal.name, style = MaterialTheme.typography.bodyLarge)
+                                cal.accountLabel?.let { label ->
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        if (idx < writableCalendars.lastIndex) {
+                            HorizontalDivider(thickness = 0.5.dp, color = ext.separator)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showImportTargetDialog = false }) {
                     Text(if (en) "Cancel" else "Abbrechen")
                 }
             }

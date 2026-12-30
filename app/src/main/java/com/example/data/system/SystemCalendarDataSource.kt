@@ -96,9 +96,10 @@ class SystemCalendarDataSource(private val context: Context) {
                     while (cursor.moveToNext()) {
                         val sysId = cursor.getLong(idIdx)
                         val rawName = cursor.getString(nameIdx)
+                        val en = CalDate.isEnglishLocale()
                         val name = when (rawName?.trim()) {
-                            "calendar_displayname_local" -> "Gerätekalender"
-                            null, "" -> "Systemkalender"
+                            "calendar_displayname_local" -> if (en) "Device Calendar" else "Gerätekalender"
+                            null, "" -> if (en) "System Calendar" else "Systemkalender"
                             else -> rawName
                         }
                         val accName = cursor.getString(accNameIdx)
@@ -110,7 +111,8 @@ class SystemCalendarDataSource(private val context: Context) {
                             accType.contains("davdroid", ignoreCase = true) ||
                                 accType.contains("bitfire", ignoreCase = true) ->
                                 "DAVx⁵ · ${accName ?: "CalDAV"}"
-                            accName.isNullOrBlank() || accName == "account_name_local" -> "Lokal (Gerät)"
+                            accName.isNullOrBlank() || accName == "account_name_local" ->
+                                if (en) "Local (Device)" else "Lokal (Gerät)"
                             else -> accName
                         }
                         val argbHex = (0xFF000000L or (rawColor.toLong() and 0x00FFFFFFL))
@@ -199,12 +201,13 @@ class SystemCalendarDataSource(private val context: Context) {
                         val rrule = cursor.getString(rruleIdx).orEmpty().trim()
                         val uid = if (uidIdx >= 0) cursor.getString(uidIdx).orEmpty() else ""
 
+                        val untitled = if (CalDate.isEnglishLocale()) "Untitled" else "Ohne Titel"
                         result.add(
                             UnifiedEvent(
                                 id = "sys_$sysEventId",
                                 unifiedCalendarId = cal.id,
                                 uid = uid.ifBlank { "sys-$sysEventId" },
-                                title = cursor.getString(titleIdx)?.takeIf { it.isNotBlank() } ?: "Ohne Titel",
+                                title = cursor.getString(titleIdx)?.takeIf { it.isNotBlank() } ?: untitled,
                                 location = cursor.getString(locIdx).orEmpty(),
                                 description = cursor.getString(descIdx).orEmpty(),
                                 startMillis = startMillis,
@@ -341,7 +344,8 @@ class SystemCalendarDataSource(private val context: Context) {
                         id = "sys_$sysEventId",
                         unifiedCalendarId = cal.id,
                         uid = "sys-$sysEventId",
-                        title = cursor.getString(titleIdx)?.takeIf { it.isNotBlank() } ?: "Ohne Titel",
+                        title = cursor.getString(titleIdx)?.takeIf { it.isNotBlank() }
+                            ?: if (CalDate.isEnglishLocale()) "Untitled" else "Ohne Titel",
                         location = cursor.getString(locIdx).orEmpty(),
                         description = cursor.getString(descIdx).orEmpty(),
                         startMillis = startMillis,
@@ -389,12 +393,13 @@ class SystemCalendarDataSource(private val context: Context) {
         reminderMinutes: Int? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            val en = CalDate.isEnglishLocale()
             if (!hasWritePermission()) {
-                throw SecurityException("Kalender-Schreibberechtigung fehlt.")
+                throw SecurityException(if (en) "Missing calendar write permission." else "Kalender-Schreibberechtigung fehlt.")
             }
             val values = ContentValues().apply {
                 put(CalendarContract.Events.CALENDAR_ID, systemCalendarId)
-                put(CalendarContract.Events.TITLE, title.trim().ifBlank { "Neuer Termin" })
+                put(CalendarContract.Events.TITLE, title.trim().ifBlank { if (en) "New Event" else "Neuer Termin" })
                 put(CalendarContract.Events.EVENT_LOCATION, location.trim())
                 put(CalendarContract.Events.DESCRIPTION, description.trim())
                 put(CalendarContract.Events.ALL_DAY, if (isAllDay) 1 else 0)
@@ -440,13 +445,19 @@ class SystemCalendarDataSource(private val context: Context) {
             }
             val savedEventId = if (existingSystemEventId == null) {
                 val insertedUri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
-                    ?: throw IllegalStateException("Termin konnte nicht in den Systemkalender geschrieben werden.")
+                    ?: throw IllegalStateException(
+                        if (en) "Could not write event to system calendar."
+                        else "Termin konnte nicht in den Systemkalender geschrieben werden."
+                    )
                 ContentUris.parseId(insertedUri)
             } else {
                 val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, existingSystemEventId)
                 val updatedRows = context.contentResolver.update(uri, values, null, null)
                 if (updatedRows <= 0) {
-                    throw IllegalStateException("Termin wurde im Systemkalender nicht mehr gefunden.")
+                    throw IllegalStateException(
+                        if (en) "Event was no longer found in system calendar."
+                        else "Termin wurde im Systemkalender nicht mehr gefunden."
+                    )
                 }
                 existingSystemEventId
             }
@@ -473,11 +484,46 @@ class SystemCalendarDataSource(private val context: Context) {
 
     suspend fun deleteSystemEvent(systemEventId: Long): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            val en = CalDate.isEnglishLocale()
             if (!hasWritePermission()) {
-                throw SecurityException("Kalender-Schreibberechtigung fehlt.")
+                throw SecurityException(if (en) "Missing calendar write permission." else "Kalender-Schreibberechtigung fehlt.")
             }
             val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, systemEventId)
             context.contentResolver.delete(uri, null, null)
+            Unit
+        }
+    }
+
+    suspend fun excludeSystemOccurrenceDate(
+        systemEventId: Long,
+        occurrenceStartMillis: Long,
+        occurrenceDate: CalDate,
+        isAllDay: Boolean
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val en = CalDate.isEnglishLocale()
+            if (!hasWritePermission()) {
+                throw SecurityException(if (en) "Missing calendar write permission." else "Kalender-Schreibberechtigung fehlt.")
+            }
+            val originalInstanceTime = if (isAllDay) {
+                occurrenceDate.toEpochMillis(0, 0, TimeZone.getTimeZone("UTC"))
+            } else {
+                occurrenceStartMillis
+            }
+            val exceptionUri = ContentUris.withAppendedId(
+                CalendarContract.Events.CONTENT_EXCEPTION_URI,
+                systemEventId
+            )
+            val values = ContentValues().apply {
+                put(CalendarContract.Events.ORIGINAL_INSTANCE_TIME, originalInstanceTime)
+                put(CalendarContract.Events.ORIGINAL_ALL_DAY, if (isAllDay) 1 else 0)
+                put(CalendarContract.Events.STATUS, CalendarContract.Events.STATUS_CANCELED)
+            }
+            context.contentResolver.insert(exceptionUri, values)
+                ?: throw IllegalStateException(
+                    if (en) "Could not create exception in system calendar."
+                    else "Ausnahme konnte im Systemkalender nicht erstellt werden."
+                )
             Unit
         }
     }

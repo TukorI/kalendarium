@@ -74,6 +74,7 @@ import com.example.domain.UnifiedCalendar
 import com.example.domain.UnifiedEvent
 import com.example.domain.UnifiedOccurrence
 import com.example.domain.formatDisplayTitle
+import com.example.domain.isBirthday
 import com.example.ui.theme.LocalKalenderColors
 
 private val URL_REGEX = Regex("""https?://[^\s<>()]+""", RegexOption.IGNORE_CASE)
@@ -89,6 +90,7 @@ fun EventDetailSheet(
     onEdit: () -> Unit,
     onDuplicate: () -> Unit = {},
     onShare: () -> Unit = {},
+    onDeleteSingleOccurrence: ((UnifiedOccurrence) -> Unit)? = null,
     onDelete: () -> Unit
 ) {
     val ext = LocalKalenderColors.current
@@ -102,7 +104,17 @@ fun EventDetailSheet(
     val endDate = CalDate.fromEpochMillis(effectiveEndMillis)
     val startTime = CalTime.fromEpochMillis(effectiveStartMillis)
     val endTime = CalTime.fromEpochMillis(effectiveEndMillis)
-    val displayTitle = occurrence?.formatDisplayTitle() ?: event.title
+    val effectiveOccurrence = occurrence ?: if (event.isBirthday(calendar?.name)) {
+        UnifiedOccurrence(
+            event = event,
+            occurrenceDate = startDate,
+            startMillis = effectiveStartMillis,
+            endMillis = effectiveEndMillis,
+            calendarColorHex = calendar?.colorHex ?: 0xFFFF2D55L,
+            calendarName = calendar?.name ?: ""
+        )
+    } else null
+    val displayTitle = effectiveOccurrence?.formatDisplayTitle() ?: event.title
     val rruleSpec = remember(event.recurrenceRule) { RRuleSpec.parse(event.recurrenceRule) }
     val calColor = Color(calendar?.colorHex ?: occurrence?.calendarColorHex ?: 0xFF0A84FF)
     val en = CalDate.isEnglishLocale()
@@ -557,31 +569,94 @@ fun EventDetailSheet(
     }
 
     if (showDeleteConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = { Text(stringResource(R.string.detail_delete_confirm_title)) },
-            text = {
-                Text(
-                    if (en) "\"${event.title}\" will be permanently removed."
-                    else "„${event.title}“ wird unwiderruflich entfernt."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteConfirm = false
-                        onDelete()
+        val occToDelete = occurrence
+        val canDeleteSingle = occToDelete != null &&
+            rruleSpec.preset != RecurrencePreset.NONE &&
+            onDeleteSingleOccurrence != null &&
+            !event.isReadOnly
+        if (canDeleteSingle && occToDelete != null && onDeleteSingleOccurrence != null) {
+            AlertDialog(
+                onDismissRequest = { showDeleteConfirm = false },
+                title = {
+                    Text(
+                        if (en) "Delete recurring event?" else "Serientermin löschen?"
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val occStartDate = CalDate.fromEpochMillis(occToDelete.startMillis)
+                        Text(
+                            if (en) {
+                                "Do you want to delete only \"${event.title}\" on ${occStartDate.formatGermanShort()} or the entire series?"
+                            } else {
+                                "Möchtest du nur „${event.title}“ am ${occStartDate.formatGermanShort()} oder die gesamte Serie löschen?"
+                            }
+                        )
                     }
-                ) {
-                    Text(stringResource(R.string.action_delete), color = ext.accentRed, fontWeight = FontWeight.Bold)
+                },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
+                            onClick = {
+                                showDeleteConfirm = false
+                                onDeleteSingleOccurrence(occToDelete)
+                            },
+                            modifier = Modifier.testTag("detail_delete_single_button")
+                        ) {
+                            Text(
+                                text = if (en) "Only this" else "Nur diesen",
+                                color = ext.accentRed,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                showDeleteConfirm = false
+                                onDelete()
+                            },
+                            modifier = Modifier.testTag("detail_delete_series_button")
+                        ) {
+                            Text(
+                                text = if (en) "All" else "Gesamte Serie",
+                                color = ext.accentRed,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDeleteConfirm = false }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text(stringResource(R.string.action_cancel))
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = { showDeleteConfirm = false },
+                title = { Text(stringResource(R.string.detail_delete_confirm_title)) },
+                text = {
+                    Text(
+                        if (en) "\"${event.title}\" will be permanently removed."
+                        else "„${event.title}“ wird unwiderruflich entfernt."
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showDeleteConfirm = false
+                            onDelete()
+                        }
+                    ) {
+                        Text(stringResource(R.string.action_delete), color = ext.accentRed, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDeleteConfirm = false }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
                 }
-            }
-        )
+            )
+        }
     }
 }
 

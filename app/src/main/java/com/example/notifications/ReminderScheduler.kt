@@ -116,8 +116,9 @@ object ReminderScheduler {
                 endMillis = ev.endMillis,
                 isAllDay = ev.isAllDay,
                 recurrenceRule = ev.recurrenceRule,
+                exDates = ev.exDates,
                 pendingSyncAction = ev.pendingSyncAction,
-                source = CalendarSource.LOCAL,
+                source = calMap["room_${ev.calendarId}"]?.source ?: CalendarSource.LOCAL,
                 localEventId = ev.id,
                 reminderMinutes = ev.reminderMinutes
             )

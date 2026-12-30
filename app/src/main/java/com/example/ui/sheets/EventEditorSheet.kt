@@ -77,7 +77,7 @@ import com.example.domain.isBirthday
 import com.example.ui.theme.LocalKalenderColors
 import java.util.TimeZone
 
-private val BIRTH_YEAR_LINE_REGEX = Regex("""(?im)^Geburtsjahr\s*:\s*\d{4}\s*\n?""")
+private val BIRTH_YEAR_LINE_REGEX = Regex("""(?im)^(?:Geburtsjahr|geboren|born)\s*[:.]?\s*(?:19|20)\d{2}\s*(?:\r?\n|$)""")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -113,7 +113,10 @@ fun EventEditorSheet(
     }
 
     val templateEvent = existingEvent ?: duplicateSource
-    val isInitiallyBirthday = templateEvent?.isBirthday() == true || isBirthdayMode
+    val sourceCalName = remember(templateEvent, calendars) {
+        calendars.firstOrNull { it.id == templateEvent?.unifiedCalendarId }?.name
+    }
+    val isInitiallyBirthday = templateEvent?.isBirthday(sourceCalName) == true || isBirthdayMode
     var isBirthday by remember(templateEvent, isBirthdayMode) {
         mutableStateOf(isInitiallyBirthday)
     }
@@ -154,16 +157,16 @@ fun EventEditorSheet(
             if (isInitiallyBirthday) rawDesc.replace(BIRTH_YEAR_LINE_REGEX, "").trim() else rawDesc
         )
     }
-    var isAllDay by remember(templateEvent, suggestedDraft, isBirthday) {
-        mutableStateOf(if (isBirthday) true else (templateEvent?.isAllDay ?: suggestedDraft?.isAllDay ?: false))
+    var isAllDay by remember(templateEvent, suggestedDraft, isBirthdayMode) {
+        mutableStateOf(if (isInitiallyBirthday) true else (templateEvent?.isAllDay ?: suggestedDraft?.isAllDay ?: false))
     }
     var startDate by remember(templateEvent, suggestedDraft) { mutableStateOf(defaultStartDate) }
     var startTime by remember(templateEvent, suggestedDraft) { mutableStateOf(defaultStartTime) }
     var endDate by remember(templateEvent, suggestedDraft) { mutableStateOf(defaultEndDate) }
     var endTime by remember(templateEvent, suggestedDraft) { mutableStateOf(defaultEndTime) }
 
-    var recurrencePreset by remember(templateEvent, suggestedDraft, isBirthday) {
-        mutableStateOf(if (isBirthday) RecurrencePreset.YEARLY else initialSpec.preset)
+    var recurrencePreset by remember(templateEvent, suggestedDraft, isBirthdayMode) {
+        mutableStateOf(if (isInitiallyBirthday && templateEvent == null) RecurrencePreset.YEARLY else initialSpec.preset)
     }
     var recurrenceEndType by remember(templateEvent, suggestedDraft) {
         mutableStateOf(initialSpec.endType)
@@ -174,12 +177,16 @@ fun EventEditorSheet(
     var recurrenceCount by remember(templateEvent, suggestedDraft) {
         mutableIntStateOf(initialSpec.count)
     }
+    val originalReminderMinutes = templateEvent?.reminderMinutes
     var reminderOption by remember(templateEvent) {
-        mutableStateOf(ReminderOption.fromMinutes(templateEvent?.reminderMinutes))
+        mutableStateOf(ReminderOption.fromMinutes(originalReminderMinutes))
+    }
+    var reminderModified by remember(templateEvent) {
+        mutableStateOf(false)
     }
 
-    var selectedCalendarId by remember(templateEvent, writableCalendars, isBirthday) {
-        val birthdayCal = if (isBirthday) {
+    var selectedCalendarId by remember(templateEvent, writableCalendars, isBirthdayMode) {
+        val birthdayCal = if (isInitiallyBirthday) {
             writableCalendars.firstOrNull {
                 it.name.contains("geburtstag", ignoreCase = true) ||
                     it.name.contains("birthday", ignoreCase = true)
@@ -295,6 +302,11 @@ fun EventEditorSheet(
                         } else {
                             cleanNotes
                         }
+                        val finalReminderMinutes = if (!reminderModified && originalReminderMinutes != null) {
+                            originalReminderMinutes
+                        } else {
+                            reminderOption.minutesBefore
+                        }
                         onSave(
                             existingEvent,
                             targetCal,
@@ -305,7 +317,7 @@ fun EventEditorSheet(
                             rawEnd,
                             isAllDay,
                             rrule,
-                            reminderOption.minutesBefore
+                            finalReminderMinutes
                         )
                     },
                     modifier = Modifier.testTag("editor_save_button")
@@ -373,7 +385,7 @@ fun EventEditorSheet(
                             .testTag("editor_birthday_banner")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -385,15 +397,49 @@ fun EventEditorSheet(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = if (en) {
-                                    "Yearly birthday · Age is calculated automatically"
+                                    "Yearly birthday · Age calculated automatically"
                                 } else {
-                                    "Jährlicher Geburtstag · Alter wird automatisch berechnet"
+                                    "Jährlicher Geburtstag · Alter wird berechnet"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onBackground
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.weight(1f)
                             )
+                            TextButton(
+                                onClick = { isBirthday = false },
+                                modifier = Modifier.testTag("editor_birthday_opt_out")
+                            ) {
+                                Text(
+                                    text = if (en) "Regular" else "Normal",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = ext.accentRed
+                                )
+                            }
                         }
+                    }
+                }
+
+                if (existingEvent != null && recurrencePreset != RecurrencePreset.NONE) {
+                    Surface(
+                        color = ext.elevatedCard,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 12.dp)
+                            .testTag("editor_series_banner")
+                    ) {
+                        Text(
+                            text = if (en) {
+                                "Editing recurring series (starts ${defaultStartDate.formatGermanShort()} ${defaultStartDate.year})"
+                            } else {
+                                "Terminserie bearbeiten · gilt für alle Termine ab ${defaultStartDate.formatGermanShort()} ${defaultStartDate.year}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
                     }
                 }
 
@@ -662,11 +708,21 @@ fun EventEditorSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val hasActiveReminder = if (!reminderModified && originalReminderMinutes != null) {
+                                true
+                            } else {
+                                reminderOption != ReminderOption.NONE
+                            }
+                            val reminderLabelText = if (!reminderModified && originalReminderMinutes != null) {
+                                ReminderOption.formatMinutes(originalReminderMinutes)
+                            } else {
+                                reminderOption.localizedLabel()
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     imageVector = Icons.Rounded.NotificationsActive,
                                     contentDescription = null,
-                                    tint = if (reminderOption != ReminderOption.NONE) ext.accentRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (hasActiveReminder) ext.accentRed else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -674,7 +730,7 @@ fun EventEditorSheet(
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = reminderOption.localizedLabel(),
+                                    text = reminderLabelText,
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -696,6 +752,7 @@ fun EventEditorSheet(
                                     text = { Text(opt.localizedLabel()) },
                                     onClick = {
                                         reminderOption = opt
+                                        reminderModified = true
                                         showReminderMenu = false
                                         if (opt != ReminderOption.NONE) {
                                             onRequestNotificationPermission()
@@ -814,8 +871,12 @@ fun EventEditorSheet(
                 TextButton(onClick = {
                     state.selectedDateMillis?.let { millis ->
                         val picked = CalDate.fromEpochMillis(millis, TimeZone.getTimeZone("UTC"))
+                        val oldSpanDays = startDate.daysUntil(endDate).coerceAtLeast(0)
                         startDate = picked
-                        if (isBirthday || endDate < picked) endDate = picked
+                        endDate = if (isBirthday) picked else picked.plusDays(oldSpanDays)
+                        if (recurrenceUntilDate < picked) {
+                            recurrenceUntilDate = picked
+                        }
                     }
                     showStartDatePicker = false
                 }) { Text("OK", color = ext.accentRed) }
@@ -838,7 +899,18 @@ fun EventEditorSheet(
                 TextButton(onClick = {
                     state.selectedDateMillis?.let { millis ->
                         val picked = CalDate.fromEpochMillis(millis, TimeZone.getTimeZone("UTC"))
-                        endDate = if (picked < startDate) startDate else picked
+                        val safeEnd = if (picked < startDate) startDate else picked
+                        endDate = safeEnd
+                        if (!isAllDay && safeEnd == startDate && endTime <= startTime) {
+                            val totalEndMin = startTime.hour * 60 + startTime.minute + defaultDurationMinutes
+                            if (totalEndMin >= 24 * 60) {
+                                endDate = startDate.plusDays(1)
+                                val wrapped = totalEndMin - 24 * 60
+                                endTime = CalTime(wrapped / 60, wrapped % 60)
+                            } else {
+                                endTime = CalTime(totalEndMin / 60, totalEndMin % 60)
+                            }
+                        }
                     }
                     showEndDatePicker = false
                 }) { Text("OK", color = ext.accentRed) }

@@ -8,9 +8,15 @@ import com.example.data.local.CalendarEntity
 import com.example.data.local.CredentialCipher
 import com.example.data.local.EventEntity
 import com.example.data.local.SyncAction
+import com.example.domain.CalDate
 import com.example.ui.theme.CalendarColorOption
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
+
+data class RemoteWriteOutcome(
+    val isRemoteSynced: Boolean = true,
+    val warning: String? = null
+)
 
 class CalendarRepository(
     private val dao: CalendarDao,
@@ -25,7 +31,7 @@ class CalendarRepository(
             dao.insertCalendar(
                 CalendarEntity(
                     accountId = null,
-                    name = "Persönlich",
+                    name = if (CalDate.isEnglishLocale()) "Personal" else "Persönlich",
                     colorHex = CalendarColorOption.BLUE.hex,
                     isVisible = true
                 )
@@ -34,10 +40,11 @@ class CalendarRepository(
     }
 
     suspend fun createLocalCalendar(name: String, colorHex: Long) {
+        val fallback = if (CalDate.isEnglishLocale()) "Calendar" else "Kalender"
         dao.insertCalendar(
             CalendarEntity(
                 accountId = null,
-                name = name.trim().ifBlank { "Kalender" },
+                name = name.trim().ifBlank { fallback },
                 colorHex = colorHex,
                 isVisible = true
             )
@@ -75,15 +82,18 @@ class CalendarRepository(
         endMillis: Long,
         isAllDay: Boolean,
         recurrenceRule: String,
-        reminderMinutes: Int? = null
-    ): Result<Unit> = runCatching {
+        reminderMinutes: Int? = null,
+        exDates: String? = null
+    ): Result<RemoteWriteOutcome> = runCatching {
+        val en = CalDate.isEnglishLocale()
         val targetCalendar = dao.getCalendarById(calendarId)
-            ?: throw IllegalStateException("Kalender nicht gefunden.")
+            ?: throw IllegalStateException(if (en) "Calendar not found." else "Kalender nicht gefunden.")
         val existing = existingEventId?.let { dao.getEventById(it) }
         val movedCalendar = existing != null && existing.calendarId != calendarId
         val targetAccountId = targetCalendar.accountId
         val targetCalDavUrl = targetCalendar.calDavUrl?.takeIf { it.isNotBlank() }
         val targetIsCalDav = targetAccountId != null && targetCalDavUrl != null
+        var remoteWarning: String? = null
 
         // If event moved away from an old CalDAV calendar, delete the old remote copy
         if (movedCalendar && !existing.calDavHref.isNullOrBlank()) {
@@ -101,6 +111,9 @@ class CalendarRepository(
                             allowInsecureHttp = oldAccount.allowInsecureHttp
                         )
                     }
+                }.onFailure { err ->
+                    remoteWarning = err.localizedMessage
+                        ?: if (en) "Could not remove old server copy" else "Alte Server-Kopie nicht entfernt"
                 }
             }
         }
@@ -113,18 +126,26 @@ class CalendarRepository(
             else -> existing.calDavHref ?: "${targetCalDavUrl.trimEnd('/')}/$safeUidSegment.ics"
         }
 
+        val defaultTitle = if (en) "New Event" else "Neuer Termin"
+        val resolvedExDates = when {
+            recurrenceRule.isBlank() -> ""
+            exDates != null -> exDates
+            else -> existing?.exDates.orEmpty()
+        }
+
         val updated = if (existing == null || movedCalendar) {
             EventEntity(
                 id = existing?.id ?: 0L,
                 calendarId = calendarId,
                 uid = uid,
-                title = title.trim().ifBlank { "Neuer Termin" },
+                title = title.trim().ifBlank { defaultTitle },
                 location = location.trim(),
                 description = description.trim(),
                 startMillis = startMillis,
                 endMillis = endMillis,
                 isAllDay = isAllDay,
                 recurrenceRule = recurrenceRule,
+                exDates = resolvedExDates,
                 reminderMinutes = reminderMinutes,
                 calDavHref = newCalDavHref,
                 etag = null,
@@ -134,13 +155,14 @@ class CalendarRepository(
         } else {
             existing.copy(
                 calendarId = calendarId,
-                title = title.trim().ifBlank { "Neuer Termin" },
+                title = title.trim().ifBlank { defaultTitle },
                 location = location.trim(),
                 description = description.trim(),
                 startMillis = startMillis,
                 endMillis = endMillis,
                 isAllDay = isAllDay,
                 recurrenceRule = recurrenceRule,
+                exDates = resolvedExDates,
                 reminderMinutes = reminderMinutes,
                 calDavHref = newCalDavHref,
                 pendingSyncAction = if (targetIsCalDav) {
@@ -156,7 +178,7 @@ class CalendarRepository(
         val persisted = updated.copy(id = existing?.id ?: savedId)
 
         if (targetAccountId != null && targetCalDavUrl != null) {
-            runCatching {
+            val pushRes = runCatching {
                 val account = dao.getAccountById(targetAccountId)
                 if (account != null) {
                     val password = CredentialCipher.decrypt(account.encryptedPassword)
@@ -180,21 +202,88 @@ class CalendarRepository(
                     )
                 }
             }
+            pushRes.onFailure { err ->
+                remoteWarning = err.localizedMessage
+                    ?: if (en) "CalDAV upload failed" else "CalDAV-Übertragung fehlgeschlagen"
+            }
         }
+        RemoteWriteOutcome(isRemoteSynced = remoteWarning == null, warning = remoteWarning)
     }
 
-    suspend fun deleteEvent(eventId: Long): Result<Unit> = runCatching {
-        val event = dao.getEventById(eventId) ?: return@runCatching
+    suspend fun excludeOccurrenceDate(eventId: Long, date: CalDate): Result<RemoteWriteOutcome> = runCatching {
+        val en = CalDate.isEnglishLocale()
+        val existing = dao.getEventById(eventId)
+            ?: throw IllegalStateException(if (en) "Event not found." else "Termin nicht gefunden.")
+        val updatedDates = existing.exDates
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toMutableSet()
+            .apply { add(date.toIsoString()) }
+            .sorted()
+            .joinToString(",")
+
+        val cal = dao.getCalendarById(existing.calendarId)
+        val isCalDav = cal?.accountId != null && !cal.calDavUrl.isNullOrBlank()
+        val nextAction = if (isCalDav) {
+            if (existing.pendingSyncAction == SyncAction.CREATE) SyncAction.CREATE else SyncAction.UPDATE
+        } else {
+            SyncAction.SYNCED
+        }
+        val persisted = existing.copy(
+            exDates = updatedDates,
+            pendingSyncAction = nextAction,
+            updatedAt = System.currentTimeMillis()
+        )
+        dao.updateEvent(persisted)
+
+        var remoteWarning: String? = null
+        if (isCalDav && cal != null) {
+            val pushRes = runCatching {
+                val account = dao.getAccountById(cal.accountId!!)
+                if (account != null) {
+                    val password = CredentialCipher.decrypt(account.encryptedPassword)
+                    val targetHref = persisted.calDavHref
+                        ?: "${cal.calDavUrl!!.trimEnd('/')}/${sanitizeUidForHref(persisted.uid)}.ics"
+                    val (href, newEtag) = calDavClient.putEvent(
+                        targetEventUrl = targetHref,
+                        icsPayload = ICalendarCodec.serializeEvent(persisted),
+                        etag = if (persisted.pendingSyncAction == SyncAction.UPDATE) persisted.etag else null,
+                        username = account.username,
+                        password = password,
+                        allowInsecureHttp = account.allowInsecureHttp
+                    )
+                    dao.updateEvent(
+                        persisted.copy(
+                            calDavHref = href,
+                            etag = newEtag ?: persisted.etag,
+                            pendingSyncAction = SyncAction.SYNCED
+                        )
+                    )
+                }
+            }
+            pushRes.onFailure { err ->
+                remoteWarning = err.localizedMessage
+                    ?: if (en) "CalDAV update queued" else "CalDAV-Änderung vorgemerkt"
+            }
+        }
+        RemoteWriteOutcome(isRemoteSynced = remoteWarning == null, warning = remoteWarning)
+    }
+
+    suspend fun deleteEvent(eventId: Long): Result<RemoteWriteOutcome> = runCatching {
+        val en = CalDate.isEnglishLocale()
+        val event = dao.getEventById(eventId) ?: return@runCatching RemoteWriteOutcome()
         val calendar = dao.getCalendarById(event.calendarId)
         val accountId = calendar?.accountId
         val remoteHref = event.calDavHref?.takeIf { it.isNotBlank() }
 
         if (accountId == null || remoteHref == null || event.pendingSyncAction == SyncAction.CREATE) {
             dao.deleteEventById(eventId)
-            return@runCatching
+            return@runCatching RemoteWriteOutcome()
         }
 
         dao.updateEvent(event.copy(pendingSyncAction = SyncAction.DELETE))
+        var remoteWarning: String? = null
         runCatching {
             val account = dao.getAccountById(accountId)
             if (account != null) {
@@ -208,7 +297,11 @@ class CalendarRepository(
                 )
                 dao.deleteEventById(eventId)
             }
+        }.onFailure { err ->
+            remoteWarning = err.localizedMessage
+                ?: if (en) "Server deletion queued" else "Löschung auf Server vorgemerkt"
         }
+        RemoteWriteOutcome(isRemoteSynced = remoteWarning == null, warning = remoteWarning)
     }
 
     suspend fun addAndSyncCalDavAccount(
@@ -283,8 +376,9 @@ class CalendarRepository(
     }
 
     suspend fun syncAccount(accountId: Long): Result<Int> = runCatching {
+        val en = CalDate.isEnglishLocale()
         val account = dao.getAccountById(accountId)
-            ?: throw IllegalStateException("CalDAV-Konto nicht gefunden.")
+            ?: throw IllegalStateException(if (en) "CalDAV account not found." else "CalDAV-Konto nicht gefunden.")
         val password = CredentialCipher.decrypt(account.encryptedPassword)
 
         try {
@@ -388,6 +482,7 @@ class CalendarRepository(
                                 endMillis = parsed.endMillis,
                                 isAllDay = parsed.isAllDay,
                                 recurrenceRule = parsed.recurrenceRule,
+                                exDates = parsed.exDates,
                                 reminderMinutes = parsed.reminderMinutes,
                                 calDavHref = remote.href,
                                 etag = remote.etag,
@@ -405,7 +500,8 @@ class CalendarRepository(
                                 endMillis = parsed.endMillis,
                                 isAllDay = parsed.isAllDay,
                                 recurrenceRule = parsed.recurrenceRule,
-                                reminderMinutes = parsed.reminderMinutes ?: existing.reminderMinutes,
+                                exDates = parsed.exDates,
+                                reminderMinutes = parsed.reminderMinutes,
                                 calDavHref = remote.href,
                                 etag = remote.etag,
                                 updatedAt = System.currentTimeMillis()
@@ -436,7 +532,7 @@ class CalendarRepository(
         } catch (t: Throwable) {
             dao.updateAccount(
                 account.copy(
-                    lastError = t.localizedMessage ?: "Synchronisation fehlgeschlagen"
+                    lastError = t.localizedMessage ?: if (en) "Synchronization failed" else "Synchronisation fehlgeschlagen"
                 )
             )
             throw t

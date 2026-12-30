@@ -55,6 +55,7 @@ import com.example.domain.UnifiedCalendar
 import com.example.domain.UnifiedEvent
 import com.example.domain.UnifiedOccurrence
 import com.example.domain.formatDisplayTitle
+import com.example.domain.isBirthday
 import com.example.ui.CalendarViewMode
 import com.example.ui.CalendarViewModel
 import com.example.ui.components.KalendariumBottomBar
@@ -309,7 +310,7 @@ fun KalenderApp(
 
     BackHandler(enabled = state.viewMode != CalendarViewMode.MONTH) {
         when (state.viewMode) {
-            CalendarViewMode.DAY -> viewModel.setViewMode(CalendarViewMode.MONTH)
+            CalendarViewMode.DAY -> viewModel.navigateBackFromDayView()
             CalendarViewMode.WEEK -> viewModel.setViewMode(CalendarViewMode.MONTH)
             CalendarViewMode.YEAR -> viewModel.setViewMode(CalendarViewMode.MONTH)
             CalendarViewMode.MONTH -> Unit
@@ -325,6 +326,7 @@ fun KalenderApp(
             topBar = {
                 KalendariumTopBar(
                     viewMode = state.viewMode,
+                    dayReturnMode = state.dayReturnMode,
                     visibleMonth = state.visibleMonth,
                     visibleYear = state.visibleYear,
                     monthSplitMode = state.preferences.monthSplitMode,
@@ -332,7 +334,7 @@ fun KalenderApp(
                         when (state.viewMode) {
                             CalendarViewMode.MONTH -> viewModel.setViewMode(CalendarViewMode.YEAR)
                             CalendarViewMode.WEEK -> viewModel.setViewMode(CalendarViewMode.MONTH)
-                            CalendarViewMode.DAY -> viewModel.setViewMode(CalendarViewMode.MONTH)
+                            CalendarViewMode.DAY -> viewModel.navigateBackFromDayView()
                             CalendarViewMode.YEAR -> Unit
                         }
                     },
@@ -559,7 +561,11 @@ fun KalenderApp(
                 },
                 onDuplicate = {
                     editingEvent = null
-                    duplicateSourceEvent = ev
+                    duplicateSourceEvent = ev.copy(
+                        startMillis = occ?.startMillis ?: ev.startMillis,
+                        endMillis = occ?.endMillis ?: ev.endMillis,
+                        exDates = ""
+                    )
                     pendingSuggestedDraft = null
                     editorIsBirthdayMode = false
                     detailEvent = null
@@ -567,7 +573,12 @@ fun KalenderApp(
                     showEditorSheet = true
                 },
                 onShare = {
-                    shareEventText(context, ev, occ)
+                    shareEventText(context, ev, occ, cal?.name)
+                },
+                onDeleteSingleOccurrence = { occToDelete ->
+                    viewModel.deleteSingleOccurrence(occToDelete)
+                    detailEvent = null
+                    detailOccurrence = null
                 },
                 onDelete = {
                     viewModel.deleteEvent(ev)
@@ -581,6 +592,7 @@ fun KalenderApp(
             SearchSheet(
                 events = state.events,
                 calendars = state.calendars,
+                resolveUpcomingOccurrence = { ev -> viewModel.resolveUpcomingOccurrenceForEvent(ev) },
                 onDismiss = { showSearchSheet = false },
                 onEventClick = { ev ->
                     showSearchSheet = false
@@ -669,12 +681,27 @@ private fun parseIsoDate(iso: String): CalDate? {
     return CalDate(y, m, d)
 }
 
-private fun shareEventText(context: Context, event: UnifiedEvent, occurrence: UnifiedOccurrence?) {
+private fun shareEventText(
+    context: Context,
+    event: UnifiedEvent,
+    occurrence: UnifiedOccurrence?,
+    calendarName: String? = null
+) {
     val startMs = occurrence?.startMillis ?: event.startMillis
     val endMs = occurrence?.endMillis ?: event.endMillis
     val startDate = CalDate.fromEpochMillis(startMs)
     val endDate = CalDate.fromEpochMillis(endMs)
-    val title = occurrence?.formatDisplayTitle() ?: event.title
+    val effectiveOccurrence = occurrence ?: if (event.isBirthday(calendarName)) {
+        UnifiedOccurrence(
+            event = event,
+            occurrenceDate = startDate,
+            startMillis = startMs,
+            endMillis = endMs,
+            calendarColorHex = 0xFFFF2D55L,
+            calendarName = calendarName.orEmpty()
+        )
+    } else null
+    val title = effectiveOccurrence?.formatDisplayTitle() ?: event.title
     val en = CalDate.isEnglishLocale()
     val timeLine = if (event.isAllDay) {
         if (endDate > startDate) {

@@ -101,12 +101,16 @@ object EventTextExtractor {
         val location = extractLocation(text)
         val title = extractTitle(text, subjectHint)
 
+        val en = CalDate.isEnglishLocale()
         val badge = when {
             extractedDate != null && (timeRange != null || singleTime != null) ->
-                "Datum & Uhrzeit erkannt"
-            extractedDate != null -> "Datum erkannt"
-            timeRange != null || singleTime != null -> "Uhrzeit erkannt"
-            else -> "Text übernommen"
+                if (en) "Date & time detected" else "Datum & Uhrzeit erkannt"
+            extractedDate != null ->
+                if (en) "Date detected" else "Datum erkannt"
+            timeRange != null || singleTime != null ->
+                if (en) "Time detected" else "Uhrzeit erkannt"
+            else ->
+                if (en) "Text imported" else "Text übernommen"
         }
 
         return SuggestedEventDraft(
@@ -159,8 +163,8 @@ object EventTextExtractor {
         val lower = text.lowercase(Locale.GERMAN)
         return when {
             Regex("""\bübermorgen\b""").containsMatchIn(lower) -> ref.plusDays(2)
-            Regex("""\bmorgen\b""").containsMatchIn(lower) -> ref.plusDays(1)
-            Regex("""\bheute\b""").containsMatchIn(lower) -> ref
+            Regex("""\b(?:morgen|tomorrow)\b""").containsMatchIn(lower) -> ref.plusDays(1)
+            Regex("""\b(?:heute|today)\b""").containsMatchIn(lower) -> ref
             else -> null
         }
     }
@@ -235,6 +239,7 @@ object EventTextExtractor {
                     !line.startsWith("https://", ignoreCase = true) &&
                     !LOCATION_LINE_REGEX.matches(line)
             }
-        return (firstLine ?: "Neuer Termin").take(80)
+        val fallback = if (CalDate.isEnglishLocale()) "New Event" else "Neuer Termin"
+        return (firstLine ?: fallback).take(80)
     }
 }

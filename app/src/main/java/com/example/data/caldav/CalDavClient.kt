@@ -1,5 +1,6 @@
 package com.example.data.caldav
 
+import com.example.domain.CalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
@@ -50,34 +51,57 @@ class CalDavClient {
         } else {
             "https://$trimmed"
         }
+        val en = CalDate.isEnglishLocale()
         val parsed = withScheme.toHttpUrlOrNull()
-            ?: throw CalDavException("Ungültige Server-URL.")
+            ?: throw CalDavException(if (en) "Invalid server URL." else "Ungültige Server-URL.")
         if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) {
-            throw CalDavException("Zugangsdaten bitte nicht in der URL, sondern in den Eingabefeldern angeben.")
+            throw CalDavException(
+                if (en) "Please enter credentials in the login fields instead of inside the URL."
+                else "Zugangsdaten bitte nicht in der URL, sondern in den Eingabefeldern angeben."
+            )
         }
         if (!parsed.isHttps) {
             val isLoopback = isLoopbackHost(parsed.host)
             if (!allowInsecureHttp || !isLoopback) {
-                throw CalDavException("Aus Sicherheitsgründen ist eine verschlüsselte HTTPS-Verbindung erforderlich.")
+                throw CalDavException(
+                    if (en) "An encrypted HTTPS connection is required for security."
+                    else "Aus Sicherheitsgründen ist eine verschlüsselte HTTPS-Verbindung erforderlich."
+                )
             }
         }
         return parsed
     }
 
     internal fun resolveSameOriginUrl(base: HttpUrl, href: String, allowInsecureHttp: Boolean): HttpUrl {
+        val en = CalDate.isEnglishLocale()
         val resolved = base.resolve(href.trim())
-            ?: throw CalDavException("Ungültiger Pfad vom CalDAV-Server erhalten.")
+            ?: throw CalDavException(
+                if (en) "Invalid path received from CalDAV server."
+                else "Ungültiger Pfad vom CalDAV-Server erhalten."
+            )
         if (resolved.username.isNotEmpty() || resolved.password.isNotEmpty()) {
-            throw CalDavException("Sicherheitsabbruch: Server-Verweis enthält eingebettete Zugangsdaten.")
+            throw CalDavException(
+                if (en) "Security abort: server reference contains embedded credentials."
+                else "Sicherheitsabbruch: Server-Verweis enthält eingebettete Zugangsdaten."
+            )
         }
         if (!resolved.host.equals(base.host, ignoreCase = true) || resolved.port != base.port) {
-            throw CalDavException("Sicherheitsabbruch: Server-Verweis zeigt auf ein fremdes Ziel (${resolved.host}:${resolved.port}).")
+            throw CalDavException(
+                if (en) "Security abort: server reference points to a foreign host (${resolved.host}:${resolved.port})."
+                else "Sicherheitsabbruch: Server-Verweis zeigt auf ein fremdes Ziel (${resolved.host}:${resolved.port})."
+            )
         }
         if (base.isHttps && !resolved.isHttps) {
-            throw CalDavException("Sicherheitsabbruch: Herabstufung von HTTPS auf unverschlüsseltes HTTP blockiert.")
+            throw CalDavException(
+                if (en) "Security abort: HTTPS-to-HTTP downgrade blocked."
+                else "Sicherheitsabbruch: Herabstufung von HTTPS auf unverschlüsseltes HTTP blockiert."
+            )
         }
         if (!resolved.isHttps && (!allowInsecureHttp || !isLoopbackHost(resolved.host))) {
-            throw CalDavException("Aus Sicherheitsgründen ist eine verschlüsselte HTTPS-Verbindung erforderlich.")
+            throw CalDavException(
+                if (en) "An encrypted HTTPS connection is required for security."
+                else "Aus Sicherheitsgründen ist eine verschlüsselte HTTPS-Verbindung erforderlich."
+            )
         }
         return resolved
     }
@@ -305,6 +329,7 @@ class CalDavClient {
         onResponse: (HttpUrl, Response) -> T
     ): T {
         var currentUrl = initialUrl
+        val en = CalDate.isEnglishLocale()
         for (hop in 0..MAX_REDIRECT_HOPS) {
             val request = buildRequest(currentUrl)
             try {
@@ -312,10 +337,16 @@ class CalDavClient {
                     val code = response.code
                     if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                         if (hop >= MAX_REDIRECT_HOPS) {
-                            throw CalDavException("Zu viele Weiterleitungen vom CalDAV-Server.")
+                            throw CalDavException(
+                                if (en) "Too many redirects from CalDAV server."
+                                else "Zu viele Weiterleitungen vom CalDAV-Server."
+                            )
                         }
                         val location = response.header("Location")
-                            ?: throw CalDavException("Ungültige Weiterleitung ohne Zieladresse.")
+                            ?: throw CalDavException(
+                                if (en) "Invalid redirect without target address."
+                                else "Ungültige Weiterleitung ohne Zieladresse."
+                            )
                         currentUrl = resolveSameOriginUrl(currentUrl, location, allowInsecureHttp)
                         return@use
                     }
@@ -325,19 +356,27 @@ class CalDavClient {
                 throw e
             } catch (e: IOException) {
                 throw CalDavException(
-                    "Verbindung zum CalDAV-Server fehlgeschlagen: ${e.localizedMessage ?: "Netzwerkfehler"}",
+                    if (en) "Connection to CalDAV server failed: ${e.localizedMessage ?: "Network error"}"
+                    else "Verbindung zum CalDAV-Server fehlgeschlagen: ${e.localizedMessage ?: "Netzwerkfehler"}",
                     e
                 )
             }
         }
-        throw CalDavException("Zu viele Weiterleitungen vom CalDAV-Server.")
+        throw CalDavException(
+            if (en) "Too many redirects from CalDAV server."
+            else "Zu viele Weiterleitungen vom CalDAV-Server."
+        )
     }
 
     private fun readBoundedUtf8(response: Response, maxBytes: Int): String {
         val body = response.body ?: return ""
+        val en = CalDate.isEnglishLocale()
         val contentLength = body.contentLength()
         if (contentLength > maxBytes) {
-            throw CalDavException("Antwort des CalDAV-Servers ist zu groß.")
+            throw CalDavException(
+                if (en) "CalDAV server response is too large."
+                else "Antwort des CalDAV-Servers ist zu groß."
+            )
         }
         body.byteStream().use { input ->
             val out = ByteArrayOutputStream()
@@ -348,7 +387,10 @@ class CalDavClient {
                 if (read == -1) break
                 total += read
                 if (total > maxBytes) {
-                    throw CalDavException("Antwort des CalDAV-Servers überschreitet das Sicherheitslimit.")
+                    throw CalDavException(
+                        if (en) "CalDAV server response exceeded safety limit."
+                        else "Antwort des CalDAV-Servers überschreitet das Sicherheitslimit."
+                    )
                 }
                 out.write(buffer, 0, read)
             }
@@ -362,12 +404,25 @@ class CalDavClient {
     }
 
     private fun mapHttpError(code: Int, statusMessage: String): CalDavException {
+        val en = CalDate.isEnglishLocale()
         return when (code) {
-            401 -> CalDavException("Anmeldung fehlgeschlagen (401): Benutzername oder Passwort prüfen.")
-            403 -> CalDavException("Zugriff verweigert (403).")
-            404 -> CalDavException("CalDAV-Endpunkt nicht gefunden (404). URL prüfen.")
-            412 -> CalDavException("Konflikt bei Synchronisation (412): Termin wurde auf dem Server geändert.")
-            else -> CalDavException("CalDAV-Fehler ($code): $statusMessage")
+            401 -> CalDavException(
+                if (en) "Authentication failed (401): check username or password."
+                else "Anmeldung fehlgeschlagen (401): Benutzername oder Passwort prüfen."
+            )
+            403 -> CalDavException(if (en) "Access denied (403)." else "Zugriff verweigert (403).")
+            404 -> CalDavException(
+                if (en) "CalDAV endpoint not found (404). Check URL."
+                else "CalDAV-Endpunkt nicht gefunden (404). URL prüfen."
+            )
+            412 -> CalDavException(
+                if (en) "Sync conflict (412): event was modified on the server."
+                else "Konflikt bei Synchronisation (412): Termin wurde auf dem Server geändert."
+            )
+            else -> CalDavException(
+                if (en) "CalDAV error ($code): $statusMessage"
+                else "CalDAV-Fehler ($code): $statusMessage"
+            )
         }
     }
 

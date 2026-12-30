@@ -50,6 +50,9 @@ import com.example.domain.CalDate
 import com.example.domain.CalTime
 import com.example.domain.UnifiedCalendar
 import com.example.domain.UnifiedEvent
+import com.example.domain.UnifiedOccurrence
+import com.example.domain.formatDisplayTitle
+import com.example.domain.isBirthday
 import com.example.ui.components.KalendariumMotion
 import com.example.ui.components.pressScale
 import com.example.ui.theme.LocalKalenderColors
@@ -59,6 +62,7 @@ import com.example.ui.theme.LocalKalenderColors
 fun SearchSheet(
     events: List<UnifiedEvent>,
     calendars: List<UnifiedCalendar>,
+    resolveUpcomingOccurrence: (UnifiedEvent) -> UnifiedOccurrence? = { null },
     onDismiss: () -> Unit,
     onEventClick: (UnifiedEvent) -> Unit
 ) {
@@ -68,19 +72,27 @@ fun SearchSheet(
     var query by remember { mutableStateOf("") }
     val calMap = remember(calendars) { calendars.associateBy { it.id } }
 
-    val filtered = remember(query, events) {
+    val upcomingMap = remember(events, calMap) {
+        events.filter {
+            it.recurrenceRule.isNotBlank() || it.isBirthday(calMap[it.unifiedCalendarId]?.name)
+        }.associate { it.id to resolveUpcomingOccurrence(it) }
+    }
+
+    val filtered = remember(query, events, upcomingMap) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) {
             val now = System.currentTimeMillis()
-            val upcoming = events.filter { it.endMillis >= now }.sortedBy { it.startMillis }
-            val recentPast = events.filter { it.endMillis < now }.sortedByDescending { it.startMillis }
+            val upcoming = events.filter { (upcomingMap[it.id]?.endMillis ?: it.endMillis) >= now }
+                .sortedBy { upcomingMap[it.id]?.startMillis ?: it.startMillis }
+            val recentPast = events.filter { (upcomingMap[it.id]?.endMillis ?: it.endMillis) < now }
+                .sortedByDescending { upcomingMap[it.id]?.startMillis ?: it.startMillis }
             (upcoming + recentPast).take(30)
         } else {
             events.filter { ev ->
                 ev.title.lowercase().contains(q) ||
                     ev.location.lowercase().contains(q) ||
                     ev.description.lowercase().contains(q)
-            }.sortedBy { it.startMillis }
+            }.sortedBy { upcomingMap[it.id]?.startMillis ?: it.startMillis }
         }
     }
 
@@ -187,8 +199,10 @@ fun SearchSheet(
                         .weight(1f)
                 ) {
                     items(filtered, key = { it.id }) { ev ->
-                        val date = CalDate.fromEpochMillis(ev.startMillis)
-                        val time = CalTime.fromEpochMillis(ev.startMillis)
+                        val upcoming = upcomingMap[ev.id]
+                        val displayStartMillis = upcoming?.startMillis ?: ev.startMillis
+                        val date = CalDate.fromEpochMillis(displayStartMillis)
+                        val time = CalTime.fromEpochMillis(displayStartMillis)
                         val color = Color(calMap[ev.unifiedCalendarId]?.colorHex ?: 0xFF0A84FF)
                         val interaction = remember { MutableInteractionSource() }
                         Column(
@@ -219,13 +233,16 @@ fun SearchSheet(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = ev.title,
+                                        text = upcoming?.formatDisplayTitle() ?: ev.title,
                                         style = MaterialTheme.typography.titleMedium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = buildString {
+                                            if (ev.recurrenceRule.isNotBlank()) {
+                                                append("↻ ")
+                                            }
                                             append(date.formatGermanFull())
                                             if (!ev.isAllDay) {
                                                 append(if (en) " · ${time.format24h()}" else " · ${time.format24h()} Uhr")

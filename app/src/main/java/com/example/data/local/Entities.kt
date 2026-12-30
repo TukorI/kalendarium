@@ -72,6 +72,7 @@ data class EventEntity(
     val endMillis: Long,
     val isAllDay: Boolean = false,
     val recurrenceRule: String = "",
+    val exDates: String = "",
     val reminderMinutes: Int? = null,
     val calDavHref: String? = null,
     val etag: String? = null,
