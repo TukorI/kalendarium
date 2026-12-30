@@ -332,22 +332,27 @@ class CalendarRepository(
             )
         )
 
-        val palette = DEFAULT_CALDAV_PALETTE
-        discovery.calendars.forEachIndexed { idx, info ->
-            dao.insertCalendar(
-                CalendarEntity(
-                    accountId = accountId,
-                    name = info.displayName,
-                    colorHex = info.colorHex ?: palette[idx % palette.size].hex,
-                    isVisible = true,
-                    calDavUrl = info.href,
-                    cTag = info.cTag
+        try {
+            val palette = DEFAULT_CALDAV_PALETTE
+            discovery.calendars.forEachIndexed { idx, info ->
+                dao.insertCalendar(
+                    CalendarEntity(
+                        accountId = accountId,
+                        name = info.displayName,
+                        colorHex = info.colorHex ?: palette[idx % palette.size].hex,
+                        isVisible = true,
+                        calDavUrl = info.href,
+                        cTag = info.cTag
+                    )
                 )
-            )
-        }
+            }
 
-        syncAccount(accountId).getOrThrow()
-        discovery.calendars.size
+            syncAccount(accountId).getOrThrow()
+            discovery.calendars.size
+        } catch (t: Throwable) {
+            dao.deleteAccountById(accountId)
+            throw t
+        }
     }
 
     suspend fun deleteCalDavAccount(accountId: Long) {
@@ -365,7 +370,8 @@ class CalendarRepository(
             syncAccount(account.id).fold(
                 onSuccess = { totalSyncedEvents += it },
                 onFailure = { err ->
-                    failures.add("${account.displayName}: ${err.localizedMessage ?: "Sync fehlgeschlagen"}")
+                    val fallback = if (CalDate.isEnglishLocale()) "Sync failed" else "Sync fehlgeschlagen"
+                    failures.add("${account.displayName}: ${err.localizedMessage ?: fallback}")
                 }
             )
         }
