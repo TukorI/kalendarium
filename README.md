@@ -3,6 +3,7 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![FOSS](https://img.shields.io/badge/FOSS-100%25-brightgreen.svg)](LICENSE)
 [![No Trackers](https://img.shields.io/badge/Trackers-0-green.svg)](https://reports.exodus-privacy.eu.org/)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-tukori-FFDD00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/tukori)
 
 **Kalendarium** ist eine 100 % quelloffene, datenschutzfreundliche und trackerfreie Android-Kalender-App im klaren, minimalistischen Design. Sie unterstützt **DAVx⁵** / Android-Systemkalender, direkte **CalDAV**-Server (HTTPS) sowie rein lokale Offline-Kalender – vorbereitet für **F-Droid** und **IzzyOnDroid**.
 
@@ -51,6 +52,14 @@ Das Repository erfüllt alle Anforderungen für **F-Droid** und **IzzyOnDroid**:
 
 ### GitHub Actions (Release für IzzyOnDroid)
 Der Workflow `.github/workflows/android-release.yml` führt bei jedem Push Unit-Tests aus, baut Debug-APKs und erstellt bei einem Git-Tag (z. B. `v1.0.0`) automatisch ein GitHub Release mit signierter Release-APK (sofern `KEYSTORE_BASE64`, `STORE_PASSWORD` und `KEY_PASSWORD` als Repository-Secrets hinterlegt sind).
+
+---
+
+## Unterstützen
+
+Kalendarium ist kostenlos, werbefrei und Open Source. Wenn dir die App im Alltag hilft, kannst du die Entwicklung freiwillig mit einem Kaffee unterstützen:
+
+[☕ Buy Me a Coffee (buymeacoffee.com/tukori)](https://buymeacoffee.com/tukori)
 
 ---
 
