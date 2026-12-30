@@ -1,6 +1,8 @@
 - Initial release of Kalendarium (v1.0.0)
-- Year, Month (split & full grid), and 24-hour Day timeline views in dark and light themes
-- Full DAVx⁵ / Android system calendar support plus optional direct CalDAV sync over HTTPS
-- Local offline calendars, birthdays with automatic age calculation, ISO week numbers, and .ics import/export
-- Offline event extraction from selected text, shared content, and .ics files
+- Year, Month, swipeable Week, and 24-hour Day timeline views in dark and light themes
+- Long-press drag-to-reschedule on the day timeline in 15-minute snaps
+- Local event reminders (with VALARM sync) and home screen widgets (Agenda & Today)
+- Offline D/A/CH public holidays (all 16 German states, AT, CH) and extended recurrence rules (Mon–Fri, biweekly, until/count)
+- Duplicate & share events, clickable locations/URLs/phone numbers, and background CalDAV sync (WorkManager)
+- Full German and English localization
 - 100% Open Source (GPL-3.0), tracker-free, no Google Play Services

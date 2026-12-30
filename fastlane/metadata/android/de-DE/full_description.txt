@@ -1,11 +1,18 @@
 Kalendarium ist eine zu 100 % quelloffene, trackerfreie Android-Kalender-App im klaren, minimalistischen Design mit nativem Dunkel- und Hellmodus, vollständiger DAVx⁵-Integration und direkter CalDAV-Unterstützung.
 
 Funktionen:
-- Jahres-, Monats- (Split-Ansicht & Vollbild) und 24-Stunden-Tagesansicht
+- Jahres-, Monats- (Split-Ansicht & Vollbild), wischbare Wochen- und 24-Stunden-Tagesansicht
+- Drag & Drop: Termine in der Tageszeitachse gedrückt halten und im 15-Minuten-Raster verschieben
+- Lokale Termin-Erinnerungen & Benachrichtigungen (inkl. VALARM-Sync, ohne SCHEDULE_EXACT_ALARM)
+- Homescreen-Widgets: Agenda-Widget und kompakte Tageskarte direkt auf dem Startbildschirm
+- Offline-Feiertage für D/A/CH (Deutschland inkl. aller 16 Bundesländer, Österreich, Schweiz)
+- Erweiterte Wiederholungsregeln (werktags Mo–Fr, alle 2 Wochen, bis Datum oder nach Anzahl)
+- Termine duplizieren und teilen sowie klickbare Orte (Karte), URLs und Telefonnummern in Notizen
+- Konfigurierbare CalDAV-Hintergrund-Synchronisation via WorkManager (Aus, 1h, 3h, 6h, 24h)
+- Vollständig lokalisiert in Deutsch und Englisch
 - 100 % Open Source (GPL-3.0-or-later), ohne Google Play Services, ohne Firebase, ohne Tracker
-- Native DAVx⁵- & Systemkalender-Kompatibilität über Android CalendarContract (Lesen, Erstellen, Bearbeiten und Löschen)
+- Native DAVx⁵- & Systemkalender-Kompatibilität über Android CalendarContract
 - Optionale direkte CalDAV-Synchronisation über HTTPS (Nextcloud, Radicale, Baïkal, Mailbox.org, Posteo, Fastmail) inkl. Unterstützung für benutzerdefinierte CA-Zertifikate
 - Hardwaregestützte Verschlüsselung gespeicherter Zugangsdaten über den Android Keystore (AES-256-GCM)
-- Lokale Offline-Kalender sowie .ics-Import und -Export
-- Geburtstage mit automatischer Altersberechnung, ISO-8601-Kalenderwochen (KW), flexibler Wochenstart und wiederkehrende Termine
+- Lokale Offline-Kalender, Geburtstage mit Altersberechnung, ISO-8601-Kalenderwochen (KW) sowie .ics-Import und -Export
 - Direkte Offline-Terminerkennung: Text im Browser oder in E-Mails markieren („Als Termin vorschlagen“), teilen oder .ics-Dateien direkt öffnen

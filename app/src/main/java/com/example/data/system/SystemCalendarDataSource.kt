@@ -154,6 +154,7 @@ class SystemCalendarDataSource(private val context: Context) {
                 CalendarContract.Events.RRULE,
                 CalendarContract.Events.UID_2445
             )
+            val reminderByEventId = loadReminderMinutesMap()
             val selection = "${CalendarContract.Events.DELETED} != 1 AND " +
                 "(${CalendarContract.Events.STATUS} IS NULL OR ${CalendarContract.Events.STATUS} != ${CalendarContract.Events.STATUS_CANCELED})"
 
@@ -213,7 +214,8 @@ class SystemCalendarDataSource(private val context: Context) {
                                 pendingSyncAction = SyncAction.SYNCED,
                                 source = CalendarSource.SYSTEM_DAVX5,
                                 systemEventId = sysEventId,
-                                isReadOnly = cal.isReadOnly
+                                isReadOnly = cal.isReadOnly,
+                                reminderMinutes = reminderByEventId[sysEventId]
                             )
                         )
                     }
@@ -221,6 +223,34 @@ class SystemCalendarDataSource(private val context: Context) {
             }
             result
         }
+
+    private fun loadReminderMinutesMap(): Map<Long, Int> {
+        val map = mutableMapOf<Long, Int>()
+        runCatching {
+            val projection = arrayOf(
+                CalendarContract.Reminders.EVENT_ID,
+                CalendarContract.Reminders.MINUTES
+            )
+            context.contentResolver.query(
+                CalendarContract.Reminders.CONTENT_URI,
+                projection,
+                null,
+                null,
+                "${CalendarContract.Reminders.MINUTES} ASC"
+            )?.use { cursor ->
+                val evIdx = cursor.getColumnIndexOrThrow(CalendarContract.Reminders.EVENT_ID)
+                val minIdx = cursor.getColumnIndexOrThrow(CalendarContract.Reminders.MINUTES)
+                while (cursor.moveToNext()) {
+                    val eventId = cursor.getLong(evIdx)
+                    val mins = cursor.getInt(minIdx)
+                    if (mins >= 0 && !map.containsKey(eventId)) {
+                        map[eventId] = mins
+                    }
+                }
+            }
+        }
+        return map
+    }
 
     /**
      * Queries Android's CalendarContract.Instances for exact DAVx5 / System Calendar occurrences,
@@ -355,7 +385,8 @@ class SystemCalendarDataSource(private val context: Context) {
         startMillis: Long,
         endMillis: Long,
         isAllDay: Boolean,
-        recurrenceRule: String
+        recurrenceRule: String,
+        reminderMinutes: Int? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             if (!hasWritePermission()) {
@@ -407,12 +438,34 @@ class SystemCalendarDataSource(private val context: Context) {
                     putNull(CalendarContract.Events.DURATION)
                 }
             }
-            if (existingSystemEventId == null) {
-                context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
+            val savedEventId = if (existingSystemEventId == null) {
+                val insertedUri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
                     ?: throw IllegalStateException("Termin konnte nicht in den Systemkalender geschrieben werden.")
+                ContentUris.parseId(insertedUri)
             } else {
                 val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, existingSystemEventId)
-                context.contentResolver.update(uri, values, null, null)
+                val updatedRows = context.contentResolver.update(uri, values, null, null)
+                if (updatedRows <= 0) {
+                    throw IllegalStateException("Termin wurde im Systemkalender nicht mehr gefunden.")
+                }
+                existingSystemEventId
+            }
+
+            // Sync CalendarContract.Reminders for this system event
+            runCatching {
+                context.contentResolver.delete(
+                    CalendarContract.Reminders.CONTENT_URI,
+                    "${CalendarContract.Reminders.EVENT_ID} = ?",
+                    arrayOf(savedEventId.toString())
+                )
+                if (reminderMinutes != null && reminderMinutes >= 0) {
+                    val remValues = ContentValues().apply {
+                        put(CalendarContract.Reminders.EVENT_ID, savedEventId)
+                        put(CalendarContract.Reminders.MINUTES, reminderMinutes)
+                        put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
+                    }
+                    context.contentResolver.insert(CalendarContract.Reminders.CONTENT_URI, remValues)
+                }
             }
             Unit
         }

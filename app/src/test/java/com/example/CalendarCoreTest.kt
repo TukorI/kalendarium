@@ -10,6 +10,12 @@ import com.example.domain.CalTime
 import com.example.domain.CalendarSource
 import com.example.domain.EventRecurrenceExpander
 import com.example.domain.EventTextExtractor
+import com.example.domain.HolidayProvider
+import com.example.domain.HolidayRegion
+import com.example.domain.RRuleSpec
+import com.example.domain.RecurrenceEndType
+import com.example.domain.RecurrencePreset
+import com.example.domain.ReminderOption
 import com.example.domain.UnifiedCalendar
 import com.example.domain.UnifiedEvent
 import com.example.ui.screens.layoutDayTimedOccurrences
@@ -428,5 +434,237 @@ class CalendarCoreTest {
         val draft = EventTextExtractor.extractFromText(rawText = hugeInput, referenceDate = ref)
         assertTrue(draft.description.length <= 10_000)
         assertEquals(CalDate(2027, 1, 14), CalDate.fromEpochMillis(draft.startMillis))
+    }
+
+    @Test
+    fun `ics ignores nested VALARM properties so VEVENT fields are not overwritten`() {
+        val ics = """
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            BEGIN:VEVENT
+            UID:valarm-test-1
+            DTSTART:20261215T090000Z
+            DURATION:PT1H
+            SUMMARY:Wichtiges Meeting
+            DESCRIPTION:Projektbesprechung
+            BEGIN:VALARM
+            ACTION:DISPLAY
+            TRIGGER:-PT15M
+            DURATION:PT15M
+            SUMMARY:Alarm Reminder
+            DESCRIPTION:Erinnerung
+            END:VALARM
+            END:VEVENT
+            END:VCALENDAR
+        """.trimIndent()
+
+        val parsed = ICalendarCodec.parseVEvents(ics)
+        assertEquals(1, parsed.size)
+        val ev = parsed.first()
+        assertEquals("Wichtiges Meeting", ev.title)
+        assertEquals("Projektbesprechung", ev.description)
+        assertEquals(60 * 60_000L, ev.endMillis - ev.startMillis)
+    }
+
+    @Test
+    fun `ics safely skips malformed out-of-range dates without crashing`() {
+        val ics = """
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            BEGIN:VEVENT
+            UID:bad-date-1
+            DTSTART;VALUE=DATE:20260230
+            SUMMARY:Ungültig
+            END:VEVENT
+            END:VCALENDAR
+        """.trimIndent()
+
+        val parsed = ICalendarCodec.parseVEvents(ics)
+        assertTrue(parsed.isEmpty())
+    }
+
+    @Test
+    fun `monthly recurrence starting on 31st does not drift to 28th after february`() {
+        val jan31Start = CalDate(2026, 1, 31).toEpochMillis(10, 0)
+        val jan31End = CalDate(2026, 1, 31).toEpochMillis(11, 0)
+        val monthly = EventEntity(
+            id = 201L,
+            calendarId = 1L,
+            uid = "month-end-31",
+            title = "Monatsabschluss",
+            startMillis = jan31Start,
+            endMillis = jan31End,
+            recurrenceRule = "FREQ=MONTHLY"
+        )
+        val lookup = mapOf(1L to ("Arbeit" to 0xFF0A84FFL))
+        val occurrences = EventRecurrenceExpander.expandEventsForRange(
+            events = listOf(monthly),
+            calendarLookup = lookup,
+            rangeStart = CalDate(2026, 1, 1),
+            rangeEnd = CalDate(2026, 4, 30)
+        )
+        val dates = occurrences.map { it.occurrenceDate }
+        assertEquals(
+            listOf(
+                CalDate(2026, 1, 31),
+                CalDate(2026, 2, 28),
+                CalDate(2026, 3, 31),
+                CalDate(2026, 4, 30)
+            ),
+            dates
+        )
+    }
+
+    @Test
+    fun `eventTextExtractor extracts colon time followed by sentence period`() {
+        val ref = CalDate(2026, 12, 29)
+        val draft = EventTextExtractor.extractFromText(
+            rawText = "Treffen am 14.01.2027 um 10:30.",
+            referenceDate = ref
+        )
+        assertFalse(draft.isAllDay)
+        assertEquals(CalDate(2027, 1, 14), CalDate.fromEpochMillis(draft.startMillis))
+        assertEquals(CalTime(10, 30), CalTime.fromEpochMillis(draft.startMillis))
+    }
+
+    @Test
+    fun `caldav blocks cross-port same-host redirect`() {
+        val client = CalDavClient()
+        val base = client.validateAndNormalizeUrl("https://cloud.example.org/dav", allowInsecureHttp = false)
+        assertThrows(CalDavException::class.java) {
+            client.resolveSameOriginUrl(base, "https://cloud.example.org:8443/dav", allowInsecureHttp = false)
+        }
+    }
+
+    @Test
+    fun `holidayProvider computes accurate Easter and regional DACH holidays for 2026`() {
+        // Easter Sunday 2026 is April 5, 2026
+        assertEquals(CalDate(2026, 4, 5), HolidayProvider.easterSunday(2026))
+        // Buß- und Bettag 2026 (Wed before Nov 23): Nov 18, 2026
+        assertEquals(CalDate(2026, 11, 18), HolidayProvider.bussUndBettag(2026))
+
+        val deAll = HolidayProvider.holidaysForYear(2026, HolidayRegion.DE_ALL).map { it.date }
+        assertTrue(deAll.contains(CalDate(2026, 4, 3)))  // Good Friday
+        assertTrue(deAll.contains(CalDate(2026, 5, 14))) // Ascension
+        assertTrue(deAll.contains(CalDate(2026, 5, 25))) // Whit Monday
+        assertTrue(deAll.contains(CalDate(2026, 10, 3))) // German Unity Day
+        assertFalse(deAll.contains(CalDate(2026, 1, 6))) // Epiphany is regional only
+
+        val deBy = HolidayProvider.holidaysForYear(2026, HolidayRegion.DE_BY).map { it.date }
+        assertTrue(deBy.contains(CalDate(2026, 1, 6)))   // Epiphany
+        assertTrue(deBy.contains(CalDate(2026, 6, 4)))   // Corpus Christi (Easter + 60)
+        assertTrue(deBy.contains(CalDate(2026, 8, 15)))  // Assumption
+        assertTrue(deBy.contains(CalDate(2026, 11, 1)))  // All Saints
+
+        val deBe = HolidayProvider.holidaysForYear(2026, HolidayRegion.DE_BE).map { it.date }
+        assertTrue(deBe.contains(CalDate(2026, 3, 8)))   // Women's Day
+
+        val at = HolidayProvider.holidaysForYear(2026, HolidayRegion.AT).map { it.date }
+        assertTrue(at.contains(CalDate(2026, 10, 26)))   // Austrian National Day
+
+        val ch = HolidayProvider.holidaysForYear(2026, HolidayRegion.CH).map { it.date }
+        assertTrue(ch.contains(CalDate(2026, 8, 1)))     // Swiss National Day
+
+        assertTrue(HolidayProvider.holidaysForYear(2026, HolidayRegion.NONE).isEmpty())
+    }
+
+    @Test
+    fun `recurrence expander supports BYDAY weekdays skipping weekends with COUNT and UNTIL`() {
+        // 2026-12-07 is a Monday
+        val startMon = CalDate(2026, 12, 7).toEpochMillis(9, 0)
+        val endMon = CalDate(2026, 12, 7).toEpochMillis(9, 30)
+        val weekdayStandup = EventEntity(
+            id = 301L,
+            calendarId = 1L,
+            uid = "weekday-standup",
+            title = "Standup",
+            startMillis = startMon,
+            endMillis = endMon,
+            recurrenceRule = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=7"
+        )
+        val lookup = mapOf(1L to ("Arbeit" to 0xFF0A84FFL))
+        val occurrences = EventRecurrenceExpander.expandEventsForRange(
+            events = listOf(weekdayStandup),
+            calendarLookup = lookup,
+            rangeStart = CalDate(2026, 12, 1),
+            rangeEnd = CalDate(2026, 12, 31)
+        )
+        assertEquals(7, occurrences.size)
+        // Mon 7..Fri 11 (5 days), skips Sat 12 & Sun 13, then Mon 14, Tue 15
+        assertEquals(
+            listOf(
+                CalDate(2026, 12, 7),
+                CalDate(2026, 12, 8),
+                CalDate(2026, 12, 9),
+                CalDate(2026, 12, 10),
+                CalDate(2026, 12, 11),
+                CalDate(2026, 12, 14),
+                CalDate(2026, 12, 15)
+            ),
+            occurrences.map { it.occurrenceDate }
+        )
+    }
+
+    @Test
+    fun `rruleSpec roundtrips presets count and until dates accurately`() {
+        val weekdaysUntil = RRuleSpec(
+            preset = RecurrencePreset.WEEKDAYS,
+            endType = RecurrenceEndType.UNTIL_DATE,
+            untilDate = CalDate(2027, 3, 15)
+        )
+        val encoded = weekdaysUntil.toRRuleString()
+        assertEquals("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20270315T235959Z", encoded)
+        val parsed = RRuleSpec.parse(encoded)
+        assertEquals(RecurrencePreset.WEEKDAYS, parsed.preset)
+        assertEquals(RecurrenceEndType.UNTIL_DATE, parsed.endType)
+        assertEquals(CalDate(2027, 3, 15), parsed.untilDate)
+
+        val biweeklyCount = RRuleSpec(
+            preset = RecurrencePreset.BIWEEKLY,
+            endType = RecurrenceEndType.COUNT,
+            count = 12
+        )
+        val encoded2 = biweeklyCount.toRRuleString()
+        assertEquals("FREQ=WEEKLY;INTERVAL=2;COUNT=12", encoded2)
+        val parsed2 = RRuleSpec.parse(encoded2)
+        assertEquals(RecurrencePreset.BIWEEKLY, parsed2.preset)
+        assertEquals(RecurrenceEndType.COUNT, parsed2.endType)
+        assertEquals(12, parsed2.count)
+    }
+
+    @Test
+    fun `ics roundtrip preserves VALARM reminderMinutes without corrupting VEVENT`() {
+        val start = CalDate(2026, 12, 29).toEpochMillis(14, 0)
+        val end = CalDate(2026, 12, 29).toEpochMillis(15, 0)
+        val with30m = EventEntity(
+            id = 401L,
+            calendarId = 1L,
+            uid = "rem-30m",
+            title = "Arzttermin",
+            description = "Krankenkassenkarte mitnehmen",
+            startMillis = start,
+            endMillis = end,
+            reminderMinutes = 30
+        )
+        val ics30 = ICalendarCodec.serializeEvent(with30m)
+        assertTrue(ics30.contains("BEGIN:VALARM"))
+        assertTrue(ics30.contains("TRIGGER:-PT30M"))
+        val parsed30 = ICalendarCodec.parseVEvents(ics30).first()
+        assertEquals("Arzttermin", parsed30.title)
+        assertEquals("Krankenkassenkarte mitnehmen", parsed30.description)
+        assertEquals(30, parsed30.reminderMinutes)
+
+        val with1Day = with30m.copy(uid = "rem-1d", reminderMinutes = 1440)
+        val ics1d = ICalendarCodec.serializeEvent(with1Day)
+        assertTrue(ics1d.contains("TRIGGER:-P1D"))
+        val parsed1d = ICalendarCodec.parseVEvents(ics1d).first()
+        assertEquals(1440, parsed1d.reminderMinutes)
+
+        val atTime = with30m.copy(uid = "rem-0", reminderMinutes = 0)
+        val ics0 = ICalendarCodec.serializeEvent(atTime)
+        assertTrue(ics0.contains("TRIGGER:PT0S"))
+        val parsed0 = ICalendarCodec.parseVEvents(ics0).first()
+        assertEquals(0, parsed0.reminderMinutes)
+        assertEquals(ReminderOption.AT_TIME, ReminderOption.fromMinutes(parsed0.reminderMinutes))
     }
 }

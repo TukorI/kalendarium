@@ -200,10 +200,12 @@ object EventTextExtractor {
             val h = hStr.toIntOrNull() ?: continue
             val min = mStr.toIntOrNull() ?: 0
             if (h !in 0..23 || min !in 0..59) continue
-            // Avoid misreading calendar dates like "14.01.2027" or "14.01." as 14:01
+            // Avoid misreading dot-separated dates like "14.01.2027" or "14.01." as 14:01,
+            // while still allowing colon-separated times at end of sentence like "10:30."
             val matchEnd = m.range.last + 1
             val matchStart = m.range.first
-            if (m.groupValues[1].isNotEmpty() && matchEnd < text.length && text[matchEnd] == '.') {
+            val usesDotSeparator = m.groupValues[1].isNotEmpty() && m.value.contains('.')
+            if (usesDotSeparator && matchEnd < text.length && text[matchEnd] == '.') {
                 continue
             }
             if (matchStart > 0 && text[matchStart - 1] == '.') {

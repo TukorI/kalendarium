@@ -3,6 +3,7 @@ package com.example
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -38,9 +39,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -49,12 +48,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.caldav.ICalendarCodec
 import com.example.data.local.ThemePreference
 import com.example.domain.CalDate
+import com.example.domain.CalTime
 import com.example.domain.EventTextExtractor
 import com.example.domain.SuggestedEventDraft
 import com.example.domain.UnifiedCalendar
 import com.example.domain.UnifiedEvent
-import java.io.ByteArrayOutputStream
-import java.util.TimeZone
+import com.example.domain.UnifiedOccurrence
+import com.example.domain.formatDisplayTitle
 import com.example.ui.CalendarViewMode
 import com.example.ui.CalendarViewModel
 import com.example.ui.components.KalendariumBottomBar
@@ -62,6 +62,7 @@ import com.example.ui.components.KalendariumMotion
 import com.example.ui.components.KalendariumTopBar
 import com.example.ui.screens.DayTimelineScreen
 import com.example.ui.screens.MonthViewScreen
+import com.example.ui.screens.WeekViewScreen
 import com.example.ui.screens.YearViewScreen
 import com.example.ui.sheets.CalendarsAndCalDavSheet
 import com.example.ui.sheets.EventDetailSheet
@@ -69,6 +70,12 @@ import com.example.ui.sheets.EventEditorSheet
 import com.example.ui.sheets.SearchSheet
 import com.example.ui.sheets.SettingsAndFossSheet
 import com.example.ui.theme.KalenderTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.util.TimeZone
 
 class MainActivity : ComponentActivity() {
     private val incomingIntentState = mutableStateOf<Intent?>(null)
@@ -114,6 +121,10 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         incomingIntentState.value = intent
     }
+
+    companion object {
+        const val EXTRA_OPEN_DATE_ISO = "extra_open_date_iso"
+    }
 }
 
 @Composable
@@ -136,6 +147,10 @@ fun KalenderApp(
 
     val coroutineScope = rememberCoroutineScope()
 
+    var hasNotificationPermission by remember {
+        mutableStateOf(checkNotificationPermission(context))
+    }
+
     LaunchedEffect(useDarkTheme) {
         onUpdateSystemBars(useDarkTheme)
     }
@@ -143,6 +158,7 @@ fun KalenderApp(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotificationPermission = checkNotificationPermission(context)
                 viewModel.onAppResumed()
             }
         }
@@ -155,17 +171,25 @@ fun KalenderApp(
     var showSettingsSheet by remember { mutableStateOf(false) }
 
     var editingEvent by remember { mutableStateOf<UnifiedEvent?>(null) }
+    var duplicateSourceEvent by remember { mutableStateOf<UnifiedEvent?>(null) }
     var pendingSuggestedDraft by remember { mutableStateOf<SuggestedEventDraft?>(null) }
     var editorIsBirthdayMode by remember { mutableStateOf(false) }
     var showEditorSheet by remember { mutableStateOf(false) }
     var editorInitialHour by remember { mutableStateOf<Int?>(null) }
     var detailEvent by remember { mutableStateOf<UnifiedEvent?>(null) }
+    var detailOccurrence by remember { mutableStateOf<UnifiedOccurrence?>(null) }
 
     var pendingImportCalendar by remember { mutableStateOf<UnifiedCalendar?>(null) }
     var pendingExportIcsContent by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(incomingIntent) {
         val intent = incomingIntent ?: return@LaunchedEffect
+        val openDateIso = intent.getStringExtra(MainActivity.EXTRA_OPEN_DATE_ISO)
+        if (!openDateIso.isNullOrBlank()) {
+            parseIsoDate(openDateIso)?.let { targetDate ->
+                viewModel.selectDate(targetDate, switchToDayView = true)
+            }
+        }
         val draft = withContext(Dispatchers.IO) {
             extractSuggestedDraftFromIntent(
                 context = context,
@@ -179,7 +203,9 @@ fun KalenderApp(
             showCalendarsSheet = false
             showSettingsSheet = false
             detailEvent = null
+            detailOccurrence = null
             editingEvent = null
+            duplicateSourceEvent = null
             editorIsBirthdayMode = false
             editorInitialHour = null
             pendingSuggestedDraft = draft
@@ -195,6 +221,18 @@ fun KalenderApp(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
         viewModel.onCalendarPermissionChanged()
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+    }
+
+    val requestNotificationPermissionIfNeeded = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     val requestCalendarPermissions = {
@@ -221,11 +259,17 @@ fun KalenderApp(
                         if (!text.isNullOrBlank()) {
                             viewModel.importIcs(text, target)
                         } else {
-                            viewModel.showMessage("Die ausgewählte .ics-Datei ist leer")
+                            viewModel.showMessage(
+                                if (CalDate.isEnglishLocale()) "The selected .ics file is empty"
+                                else "Die ausgewählte .ics-Datei ist leer"
+                            )
                         }
                     },
                     onFailure = { err ->
-                        viewModel.showMessage(err.localizedMessage ?: "Fehler beim Lesen der .ics-Datei")
+                        viewModel.showMessage(
+                            err.localizedMessage ?: if (CalDate.isEnglishLocale()) "Error reading .ics file"
+                            else "Fehler beim Lesen der .ics-Datei"
+                        )
                     }
                 )
             }
@@ -241,12 +285,15 @@ fun KalenderApp(
             coroutineScope.launch {
                 val writeResult = withContext(Dispatchers.IO) {
                     runCatching {
-                        context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(payload) }
+                        val stream = context.contentResolver.openOutputStream(uri)
+                            ?: throw IOException("Could not open output stream.")
+                        stream.bufferedWriter().use { it.write(payload) }
                     }
                 }
+                val en = CalDate.isEnglishLocale()
                 writeResult.fold(
-                    onSuccess = { viewModel.showMessage("Kalender als .ics exportiert") },
-                    onFailure = { viewModel.showMessage("Fehler beim Speichern der .ics-Datei") }
+                    onSuccess = { viewModel.showMessage(if (en) "Calendar exported as .ics" else "Kalender als .ics exportiert") },
+                    onFailure = { viewModel.showMessage(if (en) "Error saving .ics file" else "Fehler beim Speichern der .ics-Datei") }
                 )
             }
         }
@@ -263,6 +310,7 @@ fun KalenderApp(
     BackHandler(enabled = state.viewMode != CalendarViewMode.MONTH) {
         when (state.viewMode) {
             CalendarViewMode.DAY -> viewModel.setViewMode(CalendarViewMode.MONTH)
+            CalendarViewMode.WEEK -> viewModel.setViewMode(CalendarViewMode.MONTH)
             CalendarViewMode.YEAR -> viewModel.setViewMode(CalendarViewMode.MONTH)
             CalendarViewMode.MONTH -> Unit
         }
@@ -283,14 +331,23 @@ fun KalenderApp(
                     onBackClick = {
                         when (state.viewMode) {
                             CalendarViewMode.MONTH -> viewModel.setViewMode(CalendarViewMode.YEAR)
+                            CalendarViewMode.WEEK -> viewModel.setViewMode(CalendarViewMode.MONTH)
                             CalendarViewMode.DAY -> viewModel.setViewMode(CalendarViewMode.MONTH)
                             CalendarViewMode.YEAR -> Unit
+                        }
+                    },
+                    onToggleWeekView = {
+                        if (state.viewMode == CalendarViewMode.WEEK) {
+                            viewModel.setViewMode(CalendarViewMode.MONTH)
+                        } else {
+                            viewModel.setViewMode(CalendarViewMode.WEEK)
                         }
                     },
                     onToggleMonthSplit = { viewModel.toggleMonthSplitMode() },
                     onSearchClick = { showSearchSheet = true },
                     onAddEventClick = {
                         editingEvent = null
+                        duplicateSourceEvent = null
                         pendingSuggestedDraft = null
                         editorIsBirthdayMode = false
                         editorInitialHour = null
@@ -298,6 +355,7 @@ fun KalenderApp(
                     },
                     onAddBirthdayClick = {
                         editingEvent = null
+                        duplicateSourceEvent = null
                         pendingSuggestedDraft = null
                         editorIsBirthdayMode = true
                         editorInitialHour = null
@@ -370,15 +428,43 @@ fun KalenderApp(
                                 onShiftMonth = { viewModel.shiftMonth(it) },
                                 onSelectDate = { viewModel.selectDate(it, switchToDayView = false) },
                                 onOpenDayTimeline = { viewModel.selectDate(it, switchToDayView = true) },
-                                onEventClick = { detailEvent = it },
+                                onEventClick = { occ ->
+                                    detailEvent = occ.event
+                                    detailOccurrence = occ
+                                },
                                 onAddEventForSelectedDay = {
                                     editingEvent = null
+                                    duplicateSourceEvent = null
                                     pendingSuggestedDraft = null
                                     editorIsBirthdayMode = false
                                     editorInitialHour = 9
                                     showEditorSheet = true
                                 },
                                 onRequestCalendarPermission = requestCalendarPermissions
+                            )
+                        }
+                        CalendarViewMode.WEEK -> {
+                            WeekViewScreen(
+                                selectedDate = state.selectedDate,
+                                firstDayMonday = state.preferences.firstDayMonday,
+                                showWeekNumbers = state.preferences.showWeekNumbers,
+                                occurrences = state.visibleOccurrences,
+                                onSelectDate = { viewModel.selectDate(it, switchToDayView = false) },
+                                onOpenDayTimeline = { viewModel.selectDate(it, switchToDayView = true) },
+                                onShiftWeek = { viewModel.shiftDay(it) },
+                                onEventClick = { occ ->
+                                    detailEvent = occ.event
+                                    detailOccurrence = occ
+                                },
+                                onEmptyCellClick = { date, hour ->
+                                    viewModel.selectDate(date, switchToDayView = false)
+                                    editingEvent = null
+                                    duplicateSourceEvent = null
+                                    pendingSuggestedDraft = null
+                                    editorIsBirthdayMode = false
+                                    editorInitialHour = hour
+                                    showEditorSheet = true
+                                }
                             )
                         }
                         CalendarViewMode.DAY -> {
@@ -388,13 +474,20 @@ fun KalenderApp(
                                 occurrences = state.visibleOccurrences,
                                 onSelectDate = { viewModel.selectDate(it, switchToDayView = false) },
                                 onShiftWeek = { viewModel.shiftDay(it) },
-                                onEventClick = { detailEvent = it },
+                                onEventClick = { occ ->
+                                    detailEvent = occ.event
+                                    detailOccurrence = occ
+                                },
                                 onEmptyHourClick = { hour ->
                                     editingEvent = null
+                                    duplicateSourceEvent = null
                                     pendingSuggestedDraft = null
                                     editorIsBirthdayMode = false
                                     editorInitialHour = hour
                                     showEditorSheet = true
+                                },
+                                onRescheduleEvent = { ev, newStart, newEnd ->
+                                    viewModel.rescheduleEvent(ev, newStart, newEnd)
                                 }
                             )
                         }
@@ -406,19 +499,22 @@ fun KalenderApp(
         if (showEditorSheet) {
             EventEditorSheet(
                 existingEvent = editingEvent,
+                duplicateSource = duplicateSourceEvent,
                 suggestedDraft = pendingSuggestedDraft,
                 isBirthdayMode = editorIsBirthdayMode,
                 initialDate = state.selectedDate,
                 initialHour = editorInitialHour,
                 defaultDurationMinutes = state.preferences.defaultDurationMinutes,
                 calendars = state.calendars,
+                onRequestNotificationPermission = requestNotificationPermissionIfNeeded,
                 onDismiss = {
                     showEditorSheet = false
                     editingEvent = null
+                    duplicateSourceEvent = null
                     pendingSuggestedDraft = null
                     editorIsBirthdayMode = false
                 },
-                onSave = { existingEv, targetCal, title, loc, desc, sMillis, eMillis, allDay, rrule ->
+                onSave = { existingEv, targetCal, title, loc, desc, sMillis, eMillis, allDay, rrule, reminderMins ->
                     viewModel.saveEvent(
                         existingEvent = existingEv,
                         targetCalendar = targetCal,
@@ -428,10 +524,12 @@ fun KalenderApp(
                         startMillis = sMillis,
                         endMillis = eMillis,
                         isAllDay = allDay,
-                        recurrenceRule = rrule
+                        recurrenceRule = rrule,
+                        reminderMinutes = reminderMins
                     )
                     showEditorSheet = false
                     editingEvent = null
+                    duplicateSourceEvent = null
                     pendingSuggestedDraft = null
                     editorIsBirthdayMode = false
                 }
@@ -441,20 +539,40 @@ fun KalenderApp(
         detailEvent?.let { selectedEv ->
             val ev = state.events.firstOrNull { it.id == selectedEv.id } ?: selectedEv
             val cal = calendarMap[ev.unifiedCalendarId]
+            val occ = detailOccurrence?.takeIf { it.event.id == ev.id }
             EventDetailSheet(
                 event = ev,
                 calendar = cal,
-                onDismiss = { detailEvent = null },
+                occurrence = occ,
+                onDismiss = {
+                    detailEvent = null
+                    detailOccurrence = null
+                },
                 onEdit = {
                     editingEvent = ev
+                    duplicateSourceEvent = null
                     pendingSuggestedDraft = null
                     editorIsBirthdayMode = false
                     detailEvent = null
+                    detailOccurrence = null
                     showEditorSheet = true
+                },
+                onDuplicate = {
+                    editingEvent = null
+                    duplicateSourceEvent = ev
+                    pendingSuggestedDraft = null
+                    editorIsBirthdayMode = false
+                    detailEvent = null
+                    detailOccurrence = null
+                    showEditorSheet = true
+                },
+                onShare = {
+                    shareEventText(context, ev, occ)
                 },
                 onDelete = {
                     viewModel.deleteEvent(ev)
                     detailEvent = null
+                    detailOccurrence = null
                 }
             )
         }
@@ -466,9 +584,11 @@ fun KalenderApp(
                 onDismiss = { showSearchSheet = false },
                 onEventClick = { ev ->
                     showSearchSheet = false
-                    val date = CalDate.fromEpochMillis(ev.startMillis)
-                    viewModel.selectDate(date, switchToDayView = false)
+                    val upcoming = viewModel.resolveUpcomingOccurrenceForEvent(ev)
+                    val targetDate = upcoming?.occurrenceDate ?: CalDate.fromEpochMillis(ev.startMillis)
+                    viewModel.selectDate(targetDate, switchToDayView = false)
                     detailEvent = ev
+                    detailOccurrence = upcoming
                 }
             )
         }
@@ -495,10 +615,18 @@ fun KalenderApp(
                 },
                 onExportIcsClick = { cal ->
                     viewModel.exportCalendarIcs(cal) { res ->
-                        res.onSuccess { (fileName, content) ->
-                            pendingExportIcsContent = content
-                            exportIcsLauncher.launch(fileName)
-                        }
+                        res.fold(
+                            onSuccess = { (fileName, content) ->
+                                pendingExportIcsContent = content
+                                exportIcsLauncher.launch(fileName)
+                            },
+                            onFailure = { err ->
+                                viewModel.showMessage(
+                                    err.localizedMessage ?: if (CalDate.isEnglishLocale()) "Export failed"
+                                    else "Fehler beim Exportieren"
+                                )
+                            }
+                        )
                     }
                 }
             )
@@ -507,13 +635,81 @@ fun KalenderApp(
         if (showSettingsSheet) {
             SettingsAndFossSheet(
                 preferences = state.preferences,
+                hasNotificationPermission = hasNotificationPermission,
+                onRequestNotificationPermission = requestNotificationPermissionIfNeeded,
                 onDismiss = { showSettingsSheet = false },
                 onThemeChange = { viewModel.setThemePreference(it) },
                 onFirstDayMondayChange = { viewModel.setFirstDayMonday(it) },
                 onShowWeekNumbersChange = { viewModel.setShowWeekNumbers(it) },
-                onDefaultDurationChange = { viewModel.setDefaultDurationMinutes(it) }
+                onDefaultDurationChange = { viewModel.setDefaultDurationMinutes(it) },
+                onHolidayRegionChange = { viewModel.setHolidayRegion(it) },
+                onCalDavSyncIntervalChange = { viewModel.setCalDavSyncIntervalHours(it) }
             )
         }
+    }
+}
+
+private fun checkNotificationPermission(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+    return ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.POST_NOTIFICATIONS
+    ) == PackageManager.PERMISSION_GRANTED
+}
+
+private fun parseIsoDate(iso: String): CalDate? {
+    val parts = iso.trim().split('-')
+    if (parts.size != 3) return null
+    val y = parts[0].toIntOrNull() ?: return null
+    val m = parts[1].toIntOrNull() ?: return null
+    val d = parts[2].toIntOrNull() ?: return null
+    if (m !in 1..12) return null
+    val maxD = CalDate(y, m, 1).daysInMonth()
+    if (d !in 1..maxD) return null
+    return CalDate(y, m, d)
+}
+
+private fun shareEventText(context: Context, event: UnifiedEvent, occurrence: UnifiedOccurrence?) {
+    val startMs = occurrence?.startMillis ?: event.startMillis
+    val endMs = occurrence?.endMillis ?: event.endMillis
+    val startDate = CalDate.fromEpochMillis(startMs)
+    val endDate = CalDate.fromEpochMillis(endMs)
+    val title = occurrence?.formatDisplayTitle() ?: event.title
+    val en = CalDate.isEnglishLocale()
+    val timeLine = if (event.isAllDay) {
+        if (endDate > startDate) {
+            "${startDate.formatGermanFull()} – ${endDate.formatGermanShort()}"
+        } else {
+            "${startDate.formatGermanFull()} (${if (en) "All day" else "Ganztägig"})"
+        }
+    } else {
+        val st = CalTime.fromEpochMillis(startMs).format24h()
+        val et = CalTime.fromEpochMillis(endMs).format24h()
+        "${startDate.formatGermanFull()}, $st – $et"
+    }
+    val text = buildString {
+        append(title)
+        append("\n")
+        append(timeLine)
+        if (event.location.isNotBlank()) {
+            append("\n")
+            append(if (en) "Location: " else "Ort: ")
+            append(event.location)
+        }
+        if (event.description.isNotBlank()) {
+            append("\n\n")
+            append(event.description)
+        }
+    }
+    runCatching {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(
+            Intent.createChooser(sendIntent, context.getString(R.string.detail_share_chooser))
+        )
     }
 }
 
@@ -552,7 +748,7 @@ private fun extractSuggestedDraftFromIntent(
                         endMillis = ev.endMillis,
                         isAllDay = ev.isAllDay,
                         recurrenceRule = ev.recurrenceRule,
-                        badgeText = "Aus .ics-Daten erkannt"
+                        badgeText = if (CalDate.isEnglishLocale()) "Parsed from .ics data" else "Aus .ics-Daten erkannt"
                     )
                 }
             }
@@ -599,7 +795,7 @@ private fun extractSuggestedDraftFromIntent(
                 endMillis = endMillis,
                 isAllDay = isAllDay,
                 recurrenceRule = rrule,
-                badgeText = "Terminvorschlag übernommen"
+                badgeText = if (CalDate.isEnglishLocale()) "Event suggestion imported" else "Terminvorschlag übernommen"
             )
         }
         else -> null
@@ -634,7 +830,7 @@ private fun readIcsDraft(context: Context, uri: Uri): SuggestedEventDraft? {
             endMillis = parsed.endMillis,
             isAllDay = parsed.isAllDay,
             recurrenceRule = parsed.recurrenceRule,
-            badgeText = "Aus .ics-Datei geladen"
+            badgeText = if (CalDate.isEnglishLocale()) "Loaded from .ics file" else "Aus .ics-Datei geladen"
         )
     }
     return EventTextExtractor.extractFromText(content)
@@ -650,7 +846,10 @@ private fun readBoundedUtf8FromUri(context: Context, uri: Uri, maxBytes: Int): S
             if (read == -1) break
             total += read
             if (total > maxBytes) {
-                throw IllegalArgumentException("Die .ics-Datei überschreitet das Sicherheitslimit von 5 MB.")
+                throw IllegalArgumentException(
+                    if (CalDate.isEnglishLocale()) "The .ics file exceeds the 5 MB safety limit."
+                    else "Die .ics-Datei überschreitet das Sicherheitslimit von 5 MB."
+                )
             }
             out.write(buffer, 0, read)
         }

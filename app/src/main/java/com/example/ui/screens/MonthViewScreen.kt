@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -62,11 +63,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.domain.CalDate
 import com.example.domain.CalTime
 import com.example.domain.RecurrenceFrequency
@@ -94,7 +97,7 @@ fun MonthViewScreen(
     onShiftMonth: (Int) -> Unit,
     onSelectDate: (CalDate) -> Unit,
     onOpenDayTimeline: (CalDate) -> Unit,
-    onEventClick: (UnifiedEvent) -> Unit,
+    onEventClick: (UnifiedOccurrence) -> Unit,
     onAddEventForSelectedDay: () -> Unit,
     onRequestCalendarPermission: () -> Unit,
     modifier: Modifier = Modifier
@@ -120,7 +123,7 @@ fun MonthViewScreen(
     val currentOnShiftMonth by rememberUpdatedState(onShiftMonth)
 
     LaunchedEffect(targetPageForVisible) {
-        if (!pagerState.isScrollInProgress && pagerState.currentPage != targetPageForVisible) {
+        if (pagerState.currentPage != targetPageForVisible) {
             val distance = abs(pagerState.currentPage - targetPageForVisible)
             runCatching {
                 if (distance <= 2) {
@@ -160,12 +163,16 @@ fun MonthViewScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onRequestCalendarPermission)
                     .testTag("grant_davx5_banner")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -181,7 +188,7 @@ fun MonthViewScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "DAVx⁵ / Systemkalender verbinden",
+                            text = stringResource(R.string.connect_system_calendars),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
@@ -189,7 +196,7 @@ fun MonthViewScreen(
                         )
                     }
                     Text(
-                        text = "Erlauben",
+                        text = stringResource(R.string.action_allow),
                         style = MaterialTheme.typography.labelLarge,
                         color = ext.accentRed,
                         fontWeight = FontWeight.SemiBold
@@ -239,7 +246,7 @@ fun MonthViewScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                        contentDescription = "Vorheriger Monat",
+                        contentDescription = stringResource(R.string.cd_prev_month),
                         tint = ext.accentRed
                     )
                 }
@@ -249,18 +256,19 @@ fun MonthViewScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = "Nächster Monat",
+                        contentDescription = stringResource(R.string.cd_next_month),
                         tint = ext.accentRed
                     )
                 }
             }
         }
 
-        // Weekday Header Row (M D M D F S S)
+        // Weekday Header Row (localized)
+        val baseInitials = CalDate.weekdaysInitialLocalized()
         val weekdayLabels = if (firstDayMonday) {
-            listOf("M", "D", "M", "D", "F", "S", "S")
+            baseInitials
         } else {
-            listOf("S", "M", "D", "M", "D", "F", "S")
+            listOf(baseInitials.last()) + baseInitials.dropLast(1)
         }
 
         Row(
@@ -271,7 +279,7 @@ fun MonthViewScreen(
         ) {
             if (showWeekNumbers) {
                 Text(
-                    text = "KW",
+                    text = CalDate.weekPrefixLocalized(),
                     style = MaterialTheme.typography.labelSmall,
                     color = ext.tertiaryText,
                     textAlign = TextAlign.Center,
@@ -411,7 +419,7 @@ fun MonthViewScreen(
                     )
                 }
                 Text(
-                    text = "Tagesansicht →",
+                    text = stringResource(R.string.day_view_link),
                     style = MaterialTheme.typography.labelMedium,
                     color = ext.accentRed,
                     modifier = Modifier
@@ -459,7 +467,7 @@ fun MonthViewScreen(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Keine Termine",
+                                text = stringResource(R.string.no_events_day),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -474,7 +482,7 @@ fun MonthViewScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Termin erstellen")
+                                Text(stringResource(R.string.create_event_cta))
                             }
                         }
                     }
@@ -489,7 +497,7 @@ fun MonthViewScreen(
                         ) { _, occ ->
                             AgendaEventRow(
                                 occurrence = occ,
-                                onClick = { onEventClick(occ.event) },
+                                onClick = { onEventClick(occ) },
                                 modifier = Modifier.animateItem(
                                     fadeInSpec = tween(200),
                                     placementSpec = KalendariumMotion.snappySpring(),
@@ -672,7 +680,7 @@ fun AgendaEventRow(
                         Spacer(modifier = Modifier.width(6.dp))
                         Icon(
                             imageVector = Icons.Rounded.Repeat,
-                            contentDescription = "Wiederkehrend",
+                            contentDescription = stringResource(R.string.cd_recurring),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(14.dp)
                         )
@@ -692,7 +700,7 @@ fun AgendaEventRow(
             Column(horizontalAlignment = Alignment.End) {
                 if (occurrence.event.isAllDay) {
                     Text(
-                        text = "Ganztägig",
+                        text = stringResource(R.string.all_day),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -4,18 +4,102 @@
     <string name="nav_calendars">Kalender</string>
     <string name="nav_settings">Einstellungen</string>
     <string name="action_add_event">Neuer Termin</string>
+    <string name="action_add_birthday">Neuer Geburtstag 🎂</string>
     <string name="action_search">Suchen</string>
     <string name="action_cancel">Abbrechen</string>
     <string name="action_save">Sichern</string>
     <string name="action_add">Hinzufügen</string>
     <string name="action_edit">Bearbeiten</string>
     <string name="action_delete">Löschen</string>
+    <string name="action_duplicate">Duplizieren</string>
+    <string name="action_share">Teilen</string>
     <string name="action_done">Fertig</string>
+    <string name="action_allow">Erlauben</string>
     <string name="all_day">Ganztägig</string>
     <string name="no_events_day">Keine Termine</string>
+    <string name="create_event_cta">Termin erstellen</string>
+    <string name="day_view_link">Tagesansicht →</string>
+    <string name="week_view_label">Woche</string>
+    <string name="month_view_label">Monat</string>
+    <string name="year_overview_title">Jahresübersicht</string>
+    <string name="cd_prev_year">Vorheriges Jahr</string>
+    <string name="cd_next_year">Nächstes Jahr</string>
+    <string name="cd_prev_month">Vorheriger Monat</string>
+    <string name="cd_next_month">Nächster Monat</string>
+    <string name="cd_prev_week">Vorherige Woche</string>
+    <string name="cd_next_week">Nächste Woche</string>
+    <string name="cd_to_year_view">Zur Jahresansicht</string>
+    <string name="cd_to_month_view">Zur Monatsansicht</string>
+    <string name="cd_to_week_view">Zur Wochenansicht</string>
+    <string name="cd_toggle_month_split">Monatsdarstellung wechseln</string>
+    <string name="cd_search_events">Termine suchen</string>
+    <string name="cd_recurring">Wiederkehrend</string>
+    <string name="cd_reminder">Erinnerung</string>
+    <string name="connect_system_calendars">DAVx⁵ / Systemkalender verbinden</string>
     <string name="foss_badge">100% Open Source · Ohne Tracker</string>
     <string name="process_text_suggest_event">Als Termin vorschlagen</string>
+
+    <!-- Event Details & Editor -->
+    <string name="detail_title">Termindetails</string>
+    <string name="detail_calendar">Kalender</string>
+    <string name="detail_location">Ort</string>
+    <string name="detail_open_map">In Karte / Link öffnen</string>
+    <string name="detail_recurrence">Wiederholung</string>
+    <string name="detail_reminder">Erinnerung</string>
+    <string name="detail_notes">Notizen</string>
+    <string name="detail_read_only_hint">Schreibgeschützter Kalender</string>
+    <string name="detail_delete_confirm_title">Termin löschen?</string>
+    <string name="detail_delete_confirm_msg">Dieser Termin wird dauerhaft entfernt.</string>
+    <string name="detail_share_chooser">Termin teilen</string>
+    <string name="editor_edit_title">Termin bearbeiten</string>
+    <string name="editor_new_title">Neuer Termin</string>
+    <string name="editor_title_placeholder">Titel</string>
+    <string name="editor_location_placeholder">Ort oder Link</string>
+    <string name="editor_notes_placeholder">Notizen</string>
+    <string name="editor_start">Beginn</string>
+    <string name="editor_end">Ende</string>
+    <string name="editor_date">Datum</string>
+    <string name="editor_time">Uhrzeit</string>
+    <string name="editor_recurrence_end">Ende</string>
+    <string name="editor_recurrence_count_label">Anzahl Wiederholungen</string>
+    <string name="editor_reminder_label">Erinnerung</string>
+    <string name="editor_notification_hint">Tippe auf eine Erinnerung, um lokale Benachrichtigungen zu erlauben.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Einstellungen</string>
+    <string name="settings_section_appearance">DARSTELLUNG</string>
+    <string name="settings_section_calendar">KALENDER</string>
+    <string name="settings_section_holidays">FEIERTAGE (OFFLINE)</string>
+    <string name="settings_holidays_label">Region / Bundesland</string>
+    <string name="settings_holidays_subtitle">100% lokal berechnet ohne Internetverbindung</string>
+    <string name="settings_section_sync">HINTERGRUND-SYNCHRONISATION</string>
+    <string name="settings_sync_interval_label">CalDAV Auto-Sync Intervall</string>
+    <string name="settings_sync_interval_subtitle">Synchronisiert direkte CalDAV-Konten automatisch bei WLAN/Netz</string>
+    <string name="settings_sync_off">Aus (nur manuell)</string>
+    <string name="settings_sync_1h">Alle 1 Std.</string>
+    <string name="settings_sync_3h">Alle 3 Std.</string>
+    <string name="settings_sync_6h">Alle 6 Std.</string>
+    <string name="settings_sync_24h">Täglich (24 Std.)</string>
+    <string name="settings_notifications_label">Benachrichtigungen für Erinnerungen</string>
+    <string name="settings_notifications_granted">Erlaubt</string>
+    <string name="settings_notifications_request">Freigeben</string>
+    <string name="settings_week_start">Wochenbeginn</string>
+    <string name="settings_monday">Montag</string>
+    <string name="settings_sunday">Sonntag</string>
+    <string name="settings_week_numbers">Kalenderwochen (KW)</string>
+    <string name="settings_week_numbers_sub">ISO-8601 Wochennummern links im Raster anzeigen</string>
+    <string name="settings_default_duration">Standard-Termindauer</string>
     <string name="settings_section_support">UNTERSTÜTZEN</string>
     <string name="support_title">Entwicklung unterstützen</string>
     <string name="support_subtitle">Freiwillig einen Kaffee auf buymeacoffee.com/tukori ausgeben</string>
+    <string name="settings_section_foss">DATENSCHUTZ &amp; OPEN SOURCE</string>
+
+    <!-- Widgets -->
+    <string name="widget_agenda_name">Kalendarium Agenda</string>
+    <string name="widget_agenda_description">Zeigt deine nächsten anstehenden Termine direkt auf dem Startbildschirm.</string>
+    <string name="widget_today_name">Kalendarium Heute</string>
+    <string name="widget_today_description">Kompakte Tageskarte mit Datum, Kalenderwoche und nächstem Termin.</string>
+
+    <!-- Drag hint -->
+    <string name="timeline_drag_hint">Gedrückt halten &amp; ziehen zum Verschieben</string>
 </resources>

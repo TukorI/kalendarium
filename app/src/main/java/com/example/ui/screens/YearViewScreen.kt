@@ -43,10 +43,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.domain.CalDate
 import com.example.ui.components.KalendariumMotion
 import com.example.ui.components.pressScale
@@ -78,7 +80,7 @@ fun YearViewScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Jahresübersicht",
+                text = stringResource(R.string.year_overview_title),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 4.dp)
@@ -90,7 +92,7 @@ fun YearViewScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                        contentDescription = "Vorheriges Jahr",
+                        contentDescription = stringResource(R.string.cd_prev_year),
                         tint = ext.accentRed
                     )
                 }
@@ -100,7 +102,7 @@ fun YearViewScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = "Nächstes Jahr",
+                        contentDescription = stringResource(R.string.cd_next_year),
                         tint = ext.accentRed
                     )
                 }
@@ -180,7 +182,7 @@ private fun MiniMonthCard(
             .testTag("mini_month_$month")
     ) {
         Text(
-            text = CalDate.GERMAN_MONTHS_SHORT[month - 1],
+            text = firstOfMonth.monthNameShort(),
             style = MaterialTheme.typography.titleMedium,
             color = if (isCurrentMonth) ext.accentRed else MaterialTheme.colorScheme.onBackground,
             fontWeight = FontWeight.Bold,

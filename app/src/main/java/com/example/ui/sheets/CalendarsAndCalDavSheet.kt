@@ -59,6 +59,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.CalDavAccountEntity
+import com.example.domain.CalDate
 import com.example.domain.CalendarSource
 import com.example.domain.UnifiedCalendar
 import com.example.ui.theme.CalendarColorOption
@@ -70,9 +71,9 @@ import java.util.Locale
 private data class CalDavPreset(val label: String, val urlHint: String)
 
 private val CALDAV_PRESETS = listOf(
-    CalDavPreset("Nextcloud", "https://cloud.beispiel.de/remote.php/dav"),
-    CalDavPreset("Radicale", "https://radicale.beispiel.de/"),
-    CalDavPreset("Baïkal", "https://baikal.beispiel.de/dav.php"),
+    CalDavPreset("Nextcloud", "https://cloud.example.org/remote.php/dav"),
+    CalDavPreset("Radicale", "https://radicale.example.org/"),
+    CalDavPreset("Baïkal", "https://baikal.example.org/dav.php"),
     CalDavPreset("Posteo", "https://posteo.de:8443/calendars/"),
     CalDavPreset("Mailbox.org", "https://dav.mailbox.org/caldav/"),
     CalDavPreset("Fastmail", "https://caldav.fastmail.com/")
@@ -104,15 +105,20 @@ fun CalendarsAndCalDavSheet(
     onExportIcsClick: (calendar: UnifiedCalendar) -> Unit
 ) {
     val ext = LocalKalenderColors.current
+    val en = CalDate.isEnglishLocale()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showNewLocalCalDialog by remember { mutableStateOf(false) }
     var showAddCalDavDialog by remember { mutableStateOf(false) }
+    var pendingCalendarToDelete by remember { mutableStateOf<UnifiedCalendar?>(null) }
+    var pendingAccountToDelete by remember { mutableStateOf<CalDavAccountEntity?>(null) }
 
     val systemCalendars = calendars.filter { it.source == CalendarSource.SYSTEM_DAVX5 }
     val localCalendars = calendars.filter { it.source == CalendarSource.LOCAL }
-    val writableFirst = calendars.firstOrNull { !it.isReadOnly } ?: calendars.firstOrNull()
+    val writableFirst = calendars.firstOrNull { !it.isReadOnly }
 
-    val syncTimeFmt = remember { SimpleDateFormat("dd.MM. HH:mm", Locale.GERMANY) }
+    val syncTimeFmt = remember(en) {
+        SimpleDateFormat(if (en) "MMM d, HH:mm" else "dd.MM. HH:mm", Locale.getDefault())
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -135,7 +141,7 @@ fun CalendarsAndCalDavSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Kalender",
+                    text = if (en) "Calendars" else "Kalender",
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.padding(start = 6.dp)
                 )
@@ -162,7 +168,7 @@ fun CalendarsAndCalDavSheet(
                     }
                     TextButton(onClick = onDismiss) {
                         Text(
-                            "Fertig",
+                            if (en) "Done" else "Fertig",
                             color = ext.accentRed,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
@@ -180,52 +186,87 @@ fun CalendarsAndCalDavSheet(
                     .padding(top = 10.dp, bottom = 24.dp)
             ) {
                 // 1. DAVx5 & Android System Calendars
-                SectionHeader("DAVx⁵ & SYSTEMKALENDER")
+                SectionHeader(if (en) "DAVx⁵ & SYSTEM CALENDARS" else "DAVx⁵ & SYSTEMKALENDER")
 
-            if (!hasCalendarPermission) {
-                GroupedFormCard(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                if (!hasCalendarPermission) {
+                    GroupedFormCard(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = if (en) "Use DAVx⁵ & system calendars" else "DAVx⁵ & Systemkalender nutzen",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = if (en) {
+                                    "Allow calendar access to automatically display and edit your CalDAV calendars synced via DAVx⁵."
+                                } else {
+                                    "Erlaube den Kalender-Zugriff, um deine über DAVx⁵ synchronisierten CalDAV-Kalender automatisch anzuzeigen und zu bearbeiten."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Button(
+                                onClick = onRequestCalendarPermission,
+                                colors = ButtonDefaults.buttonColors(containerColor = ext.accentRed),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("request_calendar_permission_button")
+                            ) {
+                                Text(if (en) "Allow calendar access" else "Kalender-Zugriff erlauben")
+                            }
+                        }
+                    }
+                } else if (systemCalendars.isEmpty()) {
+                    GroupedFormCard(modifier = Modifier.padding(horizontal = 16.dp)) {
                         Text(
-                            text = "DAVx⁵ & Systemkalender nutzen",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Erlaube den Kalender-Zugriff, um deine über DAVx⁵ synchronisierten CalDAV-Kalender automatisch anzuzeigen und zu bearbeiten.",
+                            text = if (en) {
+                                "No DAVx⁵ or system calendars found. Once you sync an account in DAVx⁵, its calendars will appear here automatically."
+                            } else {
+                                "Keine DAVx⁵- oder Systemkalender gefunden. Sobald du ein Konto in DAVx⁵ synchronisierst, erscheinen die Kalender hier automatisch."
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp)
                         )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Button(
-                            onClick = onRequestCalendarPermission,
-                            colors = ButtonDefaults.buttonColors(containerColor = ext.accentRed),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("request_calendar_permission_button")
-                        ) {
-                            Text("Kalender-Zugriff erlauben")
+                    }
+                } else {
+                    GroupedFormCard(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        systemCalendars.forEachIndexed { idx, cal ->
+                            CalendarToggleRow(
+                                calendar = cal,
+                                en = en,
+                                onToggle = { onToggleVisibility(cal, !cal.isVisible) },
+                                onExport = { onExportIcsClick(cal) },
+                                onDelete = null
+                            )
+                            if (idx < systemCalendars.lastIndex) {
+                                HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = ext.separator,
+                                    modifier = Modifier.padding(start = 48.dp)
+                                )
+                            }
                         }
                     }
                 }
-            } else if (systemCalendars.isEmpty()) {
+
+                Spacer(modifier = Modifier.height(22.dp))
+
+                // 2. Local Offline Calendars
+                SectionHeader(if (en) "LOCAL CALENDARS (OFFLINE)" else "LOKALE KALENDER (OFFLINE)")
                 GroupedFormCard(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Text(
-                        text = "Keine DAVx⁵- oder Systemkalender gefunden. Sobald du ein Konto in DAVx⁵ synchronisierst, erscheinen die Kalender hier automatisch.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
-            } else {
-                GroupedFormCard(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    systemCalendars.forEachIndexed { idx, cal ->
+                    localCalendars.forEachIndexed { idx, cal ->
                         CalendarToggleRow(
                             calendar = cal,
+                            en = en,
                             onToggle = { onToggleVisibility(cal, !cal.isVisible) },
                             onExport = { onExportIcsClick(cal) },
-                            onDelete = null
+                            onDelete = if (localCalendars.size > 1) {
+                                { pendingCalendarToDelete = cal }
+                            } else null
                         )
-                        if (idx < systemCalendars.lastIndex) {
+                        if (idx < localCalendars.lastIndex) {
                             HorizontalDivider(
                                 thickness = 0.5.dp,
                                 color = ext.separator,
@@ -234,162 +275,144 @@ fun CalendarsAndCalDavSheet(
                         }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(22.dp))
-
-            // 2. Local Offline Calendars
-            SectionHeader("LOKALE KALENDER (OFFLINE)")
-            GroupedFormCard(modifier = Modifier.padding(horizontal = 16.dp)) {
-                localCalendars.forEachIndexed { idx, cal ->
-                    CalendarToggleRow(
-                        calendar = cal,
-                        onToggle = { onToggleVisibility(cal, !cal.isVisible) },
-                        onExport = { onExportIcsClick(cal) },
-                        onDelete = if (localCalendars.size > 1) {
-                            { onDeleteLocalCalendar(cal) }
-                        } else null
-                    )
-                    if (idx < localCalendars.lastIndex) {
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = ext.separator,
-                            modifier = Modifier.padding(start = 48.dp)
-                        )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { showNewLocalCalDialog = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("new_local_calendar_button")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (en) "Local calendar" else "Lokaler Kalender")
+                    }
+                    OutlinedButton(
+                        enabled = writableFirst != null,
+                        onClick = { writableFirst?.let(onImportIcsClick) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("import_ics_button")
+                    ) {
+                        Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (en) "Import .ics" else ".ics Import")
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { showNewLocalCalDialog = true },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("new_local_calendar_button")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Lokaler Kalender")
-                }
-                OutlinedButton(
-                    enabled = writableFirst != null,
-                    onClick = { writableFirst?.let(onImportIcsClick) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("import_ics_button")
-                ) {
-                    Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(".ics Import")
-                }
-            }
+                Spacer(modifier = Modifier.height(22.dp))
 
-            Spacer(modifier = Modifier.height(22.dp))
-
-            // 3. Optional Direct CalDAV Accounts (without DAVx5)
-            SectionHeader("DIREKTES CALDAV (OPTIONAL OHNE DAVx⁵)")
-            if (accounts.isEmpty()) {
-                GroupedFormCard(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.CloudQueue,
-                                contentDescription = null,
-                                tint = ext.accentRed,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = "Direktes CalDAV-Konto (optional)",
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Falls du kein DAVx⁵ nutzt, kannst du Nextcloud, Radicale, Baïkal, Posteo oder Mailbox.org hier auch direkt verbinden.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            } else {
-                accounts.forEach { account ->
-                    val accCalendars = calendars.filter { it.calDavAccountId == account.id }
-                    GroupedFormCard(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(account.displayName, style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    text = account.username,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                val syncLabel = account.lastError?.let { "Fehler: $it" }
-                                    ?: account.lastSyncedAt?.let {
-                                        "Zuletzt synchronisiert: ${syncTimeFmt.format(Date(it))}"
-                                    } ?: "Bereit"
-                                Text(
-                                    text = syncLabel,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (account.lastError != null) ext.accentRed else ext.tertiaryText,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(onClick = { onDeleteAccount(account.id) }) {
+                // 3. Optional Direct CalDAV Accounts (without DAVx5)
+                SectionHeader(if (en) "DIRECT CALDAV (OPTIONAL WITHOUT DAVx⁵)" else "DIREKTES CALDAV (OPTIONAL OHNE DAVx⁵)")
+                if (accounts.isEmpty()) {
+                    GroupedFormCard(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Konto entfernen",
-                                    tint = ext.accentRed
+                                    imageVector = Icons.Rounded.CloudQueue,
+                                    contentDescription = null,
+                                    tint = ext.accentRed,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = if (en) "Direct CalDAV account (optional)" else "Direktes CalDAV-Konto (optional)",
+                                    style = MaterialTheme.typography.titleSmall
                                 )
                             }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = if (en) {
+                                    "If you don't use DAVx⁵, you can directly connect Nextcloud, Radicale, Baïkal, Posteo, or Mailbox.org here."
+                                } else {
+                                    "Falls du kein DAVx⁵ nutzt, kannst du Nextcloud, Radicale, Baïkal, Posteo oder Mailbox.org hier auch direkt verbinden."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        if (accCalendars.isNotEmpty()) {
-                            HorizontalDivider(thickness = 0.5.dp, color = ext.separator)
-                            accCalendars.forEachIndexed { idx, cal ->
-                                CalendarToggleRow(
-                                    calendar = cal,
-                                    onToggle = { onToggleVisibility(cal, !cal.isVisible) },
-                                    onExport = { onExportIcsClick(cal) },
-                                    onDelete = null
-                                )
-                                if (idx < accCalendars.lastIndex) {
-                                    HorizontalDivider(
-                                        thickness = 0.5.dp,
-                                        color = ext.separator,
-                                        modifier = Modifier.padding(start = 48.dp)
+                    }
+                } else {
+                    accounts.forEach { account ->
+                        val accCalendars = calendars.filter { it.calDavAccountId == account.id }
+                        GroupedFormCard(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(account.displayName, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        text = account.username,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    val syncLabel = account.lastError?.let {
+                                        if (en) "Error: $it" else "Fehler: $it"
+                                    } ?: account.lastSyncedAt?.let {
+                                        if (en) "Last synced: ${syncTimeFmt.format(Date(it))}"
+                                        else "Zuletzt synchronisiert: ${syncTimeFmt.format(Date(it))}"
+                                    } ?: if (en) "Ready" else "Bereit"
+                                    Text(
+                                        text = syncLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (account.lastError != null) ext.accentRed else ext.tertiaryText,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(onClick = { pendingAccountToDelete = account }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = if (en) "Remove account" else "Konto entfernen",
+                                        tint = ext.accentRed
+                                    )
+                                }
+                            }
+                            if (accCalendars.isNotEmpty()) {
+                                HorizontalDivider(thickness = 0.5.dp, color = ext.separator)
+                                accCalendars.forEachIndexed { idx, cal ->
+                                    CalendarToggleRow(
+                                        calendar = cal,
+                                        en = en,
+                                        onToggle = { onToggleVisibility(cal, !cal.isVisible) },
+                                        onExport = { onExportIcsClick(cal) },
+                                        onDelete = null
+                                    )
+                                    if (idx < accCalendars.lastIndex) {
+                                        HorizontalDivider(
+                                            thickness = 0.5.dp,
+                                            color = ext.separator,
+                                            modifier = Modifier.padding(start = 48.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = { showAddCalDavDialog = true },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .testTag("add_caldav_account_button")
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Direktes CalDAV-Konto hinzufügen")
-            }
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { showAddCalDavDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .testTag("add_caldav_account_button")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (en) "Add direct CalDAV account" else "Direktes CalDAV-Konto hinzufügen")
+                }
             }
         }
     }
@@ -399,7 +422,7 @@ fun CalendarsAndCalDavSheet(
         var selectedColor by remember { mutableStateOf(CalendarColorOption.GREEN) }
         AlertDialog(
             onDismissRequest = { showNewLocalCalDialog = false },
-            title = { Text("Neuer lokaler Kalender") },
+            title = { Text(if (en) "New local calendar" else "Neuer lokaler Kalender") },
             text = {
                 Column {
                     OutlinedTextField(
@@ -410,7 +433,7 @@ fun CalendarsAndCalDavSheet(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(14.dp))
-                    Text("Farbe", style = MaterialTheme.typography.labelMedium)
+                    Text(if (en) "Color" else "Farbe", style = MaterialTheme.typography.labelMedium)
                     Spacer(modifier = Modifier.height(8.dp))
                     CalendarColorOption.entries.chunked(4).forEach { rowOptions ->
                         Row(
@@ -453,30 +476,101 @@ fun CalendarsAndCalDavSheet(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    if (name.isNotBlank()) {
-                        onCreateLocalCalendar(name, selectedColor.hex)
-                        showNewLocalCalDialog = false
+                TextButton(
+                    enabled = name.isNotBlank(),
+                    onClick = {
+                        if (name.isNotBlank()) {
+                            onCreateLocalCalendar(name, selectedColor.hex)
+                            showNewLocalCalDialog = false
+                        }
                     }
-                }) {
-                    Text("Erstellen", color = ext.accentRed, fontWeight = FontWeight.Bold)
+                ) {
+                    Text(
+                        if (en) "Create" else "Erstellen",
+                        color = if (name.isNotBlank()) ext.accentRed else ext.tertiaryText,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showNewLocalCalDialog = false }) { Text("Abbrechen") }
+                TextButton(onClick = { showNewLocalCalDialog = false }) {
+                    Text(if (en) "Cancel" else "Abbrechen")
+                }
+            }
+        )
+    }
+
+    pendingCalendarToDelete?.let { cal ->
+        AlertDialog(
+            onDismissRequest = { pendingCalendarToDelete = null },
+            title = { Text(if (en) "Delete calendar?" else "Kalender löschen?") },
+            text = {
+                Text(
+                    if (en) "The local calendar \"${cal.name}\" and all its events will be permanently deleted."
+                    else "Der lokale Kalender „${cal.name}“ und alle darin enthaltenen Termine werden dauerhaft entfernt."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteLocalCalendar(cal)
+                        pendingCalendarToDelete = null
+                    }
+                ) {
+                    Text(if (en) "Delete" else "Löschen", color = ext.accentRed, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingCalendarToDelete = null }) {
+                    Text(if (en) "Cancel" else "Abbrechen")
+                }
+            }
+        )
+    }
+
+    pendingAccountToDelete?.let { acc ->
+        AlertDialog(
+            onDismissRequest = { pendingAccountToDelete = null },
+            title = { Text(if (en) "Remove CalDAV account?" else "CalDAV-Konto entfernen?") },
+            text = {
+                Text(
+                    if (en) "The account \"${acc.displayName}\" and its locally cached calendars will be removed from this device. Events on the server remain untouched."
+                    else "Das Konto „${acc.displayName}“ und die lokal zwischengespeicherten Kalender werden von diesem Gerät entfernt. Termine auf dem Server bleiben erhalten."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteAccount(acc.id)
+                        pendingAccountToDelete = null
+                    }
+                ) {
+                    Text(if (en) "Remove" else "Entfernen", color = ext.accentRed, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingAccountToDelete = null }) {
+                    Text(if (en) "Cancel" else "Abbrechen")
+                }
             }
         )
     }
 
     if (showAddCalDavDialog) {
         AddCalDavAccountDialog(
+            en = en,
             isBusy = isSyncing,
             onDismiss = { showAddCalDavDialog = false },
             onConnect = { displayName, url, user, pass, allowHttp, setErr ->
                 onAddCalDavAccount(displayName, url, user, pass, allowHttp) { result ->
                     result.fold(
                         onSuccess = { showAddCalDavDialog = false },
-                        onFailure = { setErr(it.localizedMessage ?: "Verbindung fehlgeschlagen") }
+                        onFailure = {
+                            setErr(
+                                it.localizedMessage
+                                    ?: if (en) "Connection failed" else "Verbindung fehlgeschlagen"
+                            )
+                        }
                     )
                 }
             }
@@ -487,6 +581,7 @@ fun CalendarsAndCalDavSheet(
 @Composable
 private fun CalendarToggleRow(
     calendar: UnifiedCalendar,
+    en: Boolean,
     onToggle: () -> Unit,
     onExport: () -> Unit,
     onDelete: (() -> Unit)?
@@ -510,7 +605,7 @@ private fun CalendarToggleRow(
             if (calendar.isVisible) {
                 Icon(
                     imageVector = Icons.Rounded.Check,
-                    contentDescription = "Sichtbar",
+                    contentDescription = if (en) "Visible" else "Sichtbar",
                     tint = Color.White,
                     modifier = Modifier.size(14.dp)
                 )
@@ -525,8 +620,11 @@ private fun CalendarToggleRow(
                 overflow = TextOverflow.Ellipsis
             )
             if (!calendar.accountLabel.isNullOrBlank()) {
+                val readOnlySuffix = if (calendar.isReadOnly) {
+                    if (en) " · Read-only" else " · Schreibgeschützt"
+                } else ""
                 Text(
-                    text = calendar.accountLabel + if (calendar.isReadOnly) " · Schreibgeschützt" else "",
+                    text = calendar.accountLabel + readOnlySuffix,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -537,7 +635,7 @@ private fun CalendarToggleRow(
         IconButton(onClick = onExport) {
             Icon(
                 imageVector = Icons.Rounded.FileUpload,
-                contentDescription = "Als .ics exportieren",
+                contentDescription = if (en) "Export as .ics" else "Als .ics exportieren",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
@@ -546,7 +644,7 @@ private fun CalendarToggleRow(
             IconButton(onClick = onDelete) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "Kalender löschen",
+                    contentDescription = if (en) "Delete calendar" else "Kalender löschen",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
@@ -557,6 +655,7 @@ private fun CalendarToggleRow(
 
 @Composable
 private fun AddCalDavAccountDialog(
+    en: Boolean,
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onConnect: (
@@ -577,11 +676,11 @@ private fun AddCalDavAccountDialog(
 
     AlertDialog(
         onDismissRequest = { if (!isBusy) onDismiss() },
-        title = { Text("CalDAV-Konto verbinden") },
+        title = { Text(if (en) "Connect CalDAV account" else "CalDAV-Konto verbinden") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    text = "Anbieter-Vorlage (optional):",
+                    text = if (en) "Provider preset (optional):" else "Anbieter-Vorlage (optional):",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -605,8 +704,8 @@ private fun AddCalDavAccountDialog(
                 OutlinedTextField(
                     value = displayName,
                     onValueChange = { displayName = it },
-                    label = { Text("Kontoname") },
-                    placeholder = { Text("z. B. Nextcloud") },
+                    label = { Text(if (en) "Account name" else "Kontoname") },
+                    placeholder = { Text(if (en) "e.g. Nextcloud" else "z. B. Nextcloud") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -614,8 +713,8 @@ private fun AddCalDavAccountDialog(
                 OutlinedTextField(
                     value = serverUrl,
                     onValueChange = { serverUrl = it },
-                    label = { Text("Server-URL (HTTPS)") },
-                    placeholder = { Text("https://cloud.beispiel.de/remote.php/dav") },
+                    label = { Text(if (en) "Server URL (HTTPS)" else "Server-URL (HTTPS)") },
+                    placeholder = { Text("https://cloud.example.org/remote.php/dav") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -625,7 +724,7 @@ private fun AddCalDavAccountDialog(
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
-                    label = { Text("Benutzername / E-Mail") },
+                    label = { Text(if (en) "Username / Email" else "Benutzername / E-Mail") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -635,7 +734,7 @@ private fun AddCalDavAccountDialog(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("Passwort / App-Passwort") },
+                    label = { Text(if (en) "Password / App password" else "Passwort / App-Passwort") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier
@@ -644,7 +743,11 @@ private fun AddCalDavAccountDialog(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Verbindungen erfolgen ausschließlich verschlüsselt über HTTPS (inkl. selbst installierter Nutzer-Zertifikate für eigene Server).",
+                    text = if (en) {
+                        "Connections are strictly encrypted via HTTPS (including user-installed certificates for self-hosted servers)."
+                    } else {
+                        "Verbindungen erfolgen ausschließlich verschlüsselt über HTTPS (inkl. selbst installierter Nutzer-Zertifikate für eigene Server)."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -665,7 +768,10 @@ private fun AddCalDavAccountDialog(
                             color = ext.accentRed
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Suche CalDAV-Kalender…", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            if (en) "Discovering CalDAV calendars…" else "Suche CalDAV-Kalender…",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                 }
             }
@@ -681,11 +787,13 @@ private fun AddCalDavAccountDialog(
                 },
                 modifier = Modifier.testTag("caldav_connect_button")
             ) {
-                Text("Verbinden", color = ext.accentRed, fontWeight = FontWeight.Bold)
+                Text(if (en) "Connect" else "Verbinden", color = ext.accentRed, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
-            TextButton(enabled = !isBusy, onClick = onDismiss) { Text("Abbrechen") }
+            TextButton(enabled = !isBusy, onClick = onDismiss) {
+                Text(if (en) "Cancel" else "Abbrechen")
+            }
         }
     )
 }

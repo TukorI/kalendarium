@@ -59,6 +59,12 @@ class CalendarRepository(
     suspend fun getEventsForLocalCalendar(calendarId: Long): List<EventEntity> =
         dao.getEventsForCalendar(calendarId)
 
+    suspend fun getAllCalendarsOnce(): List<CalendarEntity> = dao.getAllCalendars()
+
+    suspend fun getVisibleEventsOnce(): List<EventEntity> = dao.getVisibleEventsOnce()
+
+    suspend fun getVisibleEventsWithReminders(): List<EventEntity> = dao.getVisibleEventsWithReminders()
+
     suspend fun saveEvent(
         existingEventId: Long?,
         calendarId: Long,
@@ -68,7 +74,8 @@ class CalendarRepository(
         startMillis: Long,
         endMillis: Long,
         isAllDay: Boolean,
-        recurrenceRule: String
+        recurrenceRule: String,
+        reminderMinutes: Int? = null
     ): Result<Unit> = runCatching {
         val targetCalendar = dao.getCalendarById(calendarId)
             ?: throw IllegalStateException("Kalender nicht gefunden.")
@@ -118,6 +125,7 @@ class CalendarRepository(
                 endMillis = endMillis,
                 isAllDay = isAllDay,
                 recurrenceRule = recurrenceRule,
+                reminderMinutes = reminderMinutes,
                 calDavHref = newCalDavHref,
                 etag = null,
                 pendingSyncAction = if (targetIsCalDav) SyncAction.CREATE else SyncAction.SYNCED,
@@ -133,6 +141,7 @@ class CalendarRepository(
                 endMillis = endMillis,
                 isAllDay = isAllDay,
                 recurrenceRule = recurrenceRule,
+                reminderMinutes = reminderMinutes,
                 calDavHref = newCalDavHref,
                 pendingSyncAction = if (targetIsCalDav) {
                     if (existing.pendingSyncAction == SyncAction.CREATE) SyncAction.CREATE else SyncAction.UPDATE
@@ -253,11 +262,22 @@ class CalendarRepository(
         ensureDefaultCalendar()
     }
 
+    suspend fun getAllAccounts(): List<CalDavAccountEntity> = dao.getAllAccounts()
+
     suspend fun syncAllAccounts(): Result<Int> = runCatching {
         val allAccounts = dao.getAllAccounts()
         var totalSyncedEvents = 0
+        val failures = mutableListOf<String>()
         for (account in allAccounts) {
-            totalSyncedEvents += syncAccount(account.id).getOrThrow()
+            syncAccount(account.id).fold(
+                onSuccess = { totalSyncedEvents += it },
+                onFailure = { err ->
+                    failures.add("${account.displayName}: ${err.localizedMessage ?: "Sync fehlgeschlagen"}")
+                }
+            )
+        }
+        if (failures.isNotEmpty()) {
+            throw IllegalStateException(failures.joinToString(" · "))
         }
         totalSyncedEvents
     }
@@ -368,6 +388,7 @@ class CalendarRepository(
                                 endMillis = parsed.endMillis,
                                 isAllDay = parsed.isAllDay,
                                 recurrenceRule = parsed.recurrenceRule,
+                                reminderMinutes = parsed.reminderMinutes,
                                 calDavHref = remote.href,
                                 etag = remote.etag,
                                 pendingSyncAction = SyncAction.SYNCED,
@@ -384,6 +405,7 @@ class CalendarRepository(
                                 endMillis = parsed.endMillis,
                                 isAllDay = parsed.isAllDay,
                                 recurrenceRule = parsed.recurrenceRule,
+                                reminderMinutes = parsed.reminderMinutes ?: existing.reminderMinutes,
                                 calDavHref = remote.href,
                                 etag = remote.etag,
                                 updatedAt = System.currentTimeMillis()

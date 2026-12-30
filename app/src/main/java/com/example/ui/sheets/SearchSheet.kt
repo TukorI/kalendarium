@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -62,6 +63,7 @@ fun SearchSheet(
     onEventClick: (UnifiedEvent) -> Unit
 ) {
     val ext = LocalKalenderColors.current
+    val en = CalDate.isEnglishLocale()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
     val calMap = remember(calendars) { calendars.associateBy { it.id } }
@@ -94,6 +96,7 @@ fun SearchSheet(
                 .fillMaxWidth()
                 .fillMaxHeight(0.88f)
                 .navigationBarsPadding()
+                .imePadding()
         ) {
             Row(
                 modifier = Modifier
@@ -120,7 +123,7 @@ fun SearchSheet(
                         Box(modifier = Modifier.weight(1f)) {
                             if (query.isEmpty()) {
                                 Text(
-                                    text = "Termine suchen…",
+                                    text = if (en) "Search events…" else "Termine suchen…",
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -144,7 +147,7 @@ fun SearchSheet(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Eingabe löschen",
+                                    contentDescription = if (en) "Clear input" else "Eingabe löschen",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -154,7 +157,7 @@ fun SearchSheet(
                 }
                 Spacer(modifier = Modifier.width(6.dp))
                 TextButton(onClick = onDismiss) {
-                    Text("Abbrechen", color = ext.accentRed)
+                    Text(if (en) "Cancel" else "Abbrechen", color = ext.accentRed)
                 }
             }
 
@@ -168,7 +171,11 @@ fun SearchSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (query.isBlank()) "Noch keine Termine vorhanden" else "Keine Treffer",
+                        text = if (query.isBlank()) {
+                            if (en) "No events yet" else "Noch keine Termine vorhanden"
+                        } else {
+                            if (en) "No results" else "Keine Treffer"
+                        },
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -220,7 +227,9 @@ fun SearchSheet(
                                     Text(
                                         text = buildString {
                                             append(date.formatGermanFull())
-                                            if (!ev.isAllDay) append(" · ${time.format24h()} Uhr")
+                                            if (!ev.isAllDay) {
+                                                append(if (en) " · ${time.format24h()}" else " · ${time.format24h()} Uhr")
+                                            }
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant

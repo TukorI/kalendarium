@@ -68,6 +68,25 @@ interface CalendarDao {
     )
     fun observeVisibleEvents(): Flow<List<EventEntity>>
 
+    @Query(
+        """
+        SELECT e.* FROM events e
+        INNER JOIN calendars c ON e.calendarId = c.id
+        WHERE c.isVisible = 1 AND e.pendingSyncAction != 'DELETE'
+        ORDER BY e.isAllDay DESC, e.startMillis ASC
+        """
+    )
+    suspend fun getVisibleEventsOnce(): List<EventEntity>
+
+    @Query(
+        """
+        SELECT e.* FROM events e
+        INNER JOIN calendars c ON e.calendarId = c.id
+        WHERE c.isVisible = 1 AND e.pendingSyncAction != 'DELETE' AND e.reminderMinutes IS NOT NULL
+        """
+    )
+    suspend fun getVisibleEventsWithReminders(): List<EventEntity>
+
     @Query("SELECT * FROM events WHERE calendarId = :calendarId")
     suspend fun getEventsForCalendar(calendarId: Long): List<EventEntity>
 

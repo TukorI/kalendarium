@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -47,6 +48,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,12 +58,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.domain.CalDate
 import com.example.domain.CalTime
-import com.example.domain.RecurrenceFrequency
+import com.example.domain.RRuleSpec
+import com.example.domain.RecurrenceEndType
+import com.example.domain.RecurrencePreset
+import com.example.domain.ReminderOption
 import com.example.domain.SuggestedEventDraft
 import com.example.domain.UnifiedCalendar
 import com.example.domain.UnifiedEvent
@@ -76,12 +83,14 @@ private val BIRTH_YEAR_LINE_REGEX = Regex("""(?im)^Geburtsjahr\s*:\s*\d{4}\s*\n?
 @Composable
 fun EventEditorSheet(
     existingEvent: UnifiedEvent?,
+    duplicateSource: UnifiedEvent? = null,
     suggestedDraft: SuggestedEventDraft? = null,
     isBirthdayMode: Boolean = false,
     initialDate: CalDate,
     initialHour: Int?,
     defaultDurationMinutes: Int,
     calendars: List<UnifiedCalendar>,
+    onRequestNotificationPermission: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (
         existingEvent: UnifiedEvent?,
@@ -92,69 +101,84 @@ fun EventEditorSheet(
         startMillis: Long,
         endMillis: Long,
         isAllDay: Boolean,
-        recurrenceRule: String
+        recurrenceRule: String,
+        reminderMinutes: Int?
     ) -> Unit
 ) {
     val ext = LocalKalenderColors.current
+    val en = CalDate.isEnglishLocale()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val writableCalendars = remember(calendars) {
         calendars.filter { !it.isReadOnly }
     }
 
-    val isInitiallyBirthday = existingEvent?.isBirthday() == true || isBirthdayMode
-    var isBirthday by remember(existingEvent, isBirthdayMode) {
+    val templateEvent = existingEvent ?: duplicateSource
+    val isInitiallyBirthday = templateEvent?.isBirthday() == true || isBirthdayMode
+    var isBirthday by remember(templateEvent, isBirthdayMode) {
         mutableStateOf(isInitiallyBirthday)
     }
-    var birthYearStr by remember(existingEvent, isBirthdayMode) {
-        mutableStateOf(existingEvent?.birthYear()?.toString().orEmpty())
+    var birthYearStr by remember(templateEvent, isBirthdayMode) {
+        mutableStateOf(templateEvent?.birthYear()?.toString().orEmpty())
     }
 
-    val initialStartMillis = existingEvent?.startMillis ?: suggestedDraft?.startMillis
+    val initialStartMillis = templateEvent?.startMillis ?: suggestedDraft?.startMillis
     val defaultStartDate = initialStartMillis?.let { CalDate.fromEpochMillis(it) } ?: initialDate
     val defaultStartTime = initialStartMillis?.let { CalTime.fromEpochMillis(it) }
         ?: CalTime(initialHour ?: 9, 0)
 
-    val defaultEndMillis = existingEvent?.endMillis
+    val defaultEndMillis = templateEvent?.endMillis
         ?: suggestedDraft?.endMillis
         ?: (defaultStartDate.toEpochMillis(defaultStartTime.hour, defaultStartTime.minute) +
             defaultDurationMinutes * 60_000L)
     val defaultEndDate = CalDate.fromEpochMillis(defaultEndMillis)
     val defaultEndTime = CalTime.fromEpochMillis(defaultEndMillis)
 
-    val originalRRule = existingEvent?.recurrenceRule ?: suggestedDraft?.recurrenceRule ?: ""
-    val initialRecurrence = remember(originalRRule, isInitiallyBirthday) {
-        if (isInitiallyBirthday && existingEvent == null) {
-            RecurrenceFrequency.YEARLY
+    val originalRRule = templateEvent?.recurrenceRule ?: suggestedDraft?.recurrenceRule ?: ""
+    val initialSpec = remember(originalRRule, isInitiallyBirthday) {
+        if (isInitiallyBirthday && templateEvent == null) {
+            RRuleSpec(preset = RecurrencePreset.YEARLY)
         } else {
-            RecurrenceFrequency.fromRRule(originalRRule)
+            RRuleSpec.parse(originalRRule)
         }
     }
 
-    var title by remember(existingEvent, suggestedDraft) {
-        mutableStateOf(existingEvent?.title ?: suggestedDraft?.title ?: "")
+    var title by remember(templateEvent, suggestedDraft) {
+        mutableStateOf(templateEvent?.title ?: suggestedDraft?.title ?: "")
     }
-    var location by remember(existingEvent, suggestedDraft) {
-        mutableStateOf(existingEvent?.location ?: suggestedDraft?.location ?: "")
+    var location by remember(templateEvent, suggestedDraft) {
+        mutableStateOf(templateEvent?.location ?: suggestedDraft?.location ?: "")
     }
-    var description by remember(existingEvent, suggestedDraft) {
-        val rawDesc = existingEvent?.description ?: suggestedDraft?.description ?: ""
+    var description by remember(templateEvent, suggestedDraft) {
+        val rawDesc = templateEvent?.description ?: suggestedDraft?.description ?: ""
         mutableStateOf(
             if (isInitiallyBirthday) rawDesc.replace(BIRTH_YEAR_LINE_REGEX, "").trim() else rawDesc
         )
     }
-    var isAllDay by remember(existingEvent, suggestedDraft, isBirthday) {
-        mutableStateOf(if (isBirthday) true else (existingEvent?.isAllDay ?: suggestedDraft?.isAllDay ?: false))
+    var isAllDay by remember(templateEvent, suggestedDraft, isBirthday) {
+        mutableStateOf(if (isBirthday) true else (templateEvent?.isAllDay ?: suggestedDraft?.isAllDay ?: false))
     }
-    var startDate by remember(existingEvent, suggestedDraft) { mutableStateOf(defaultStartDate) }
-    var startTime by remember(existingEvent, suggestedDraft) { mutableStateOf(defaultStartTime) }
-    var endDate by remember(existingEvent, suggestedDraft) { mutableStateOf(defaultEndDate) }
-    var endTime by remember(existingEvent, suggestedDraft) { mutableStateOf(defaultEndTime) }
-    var recurrence by remember(existingEvent, suggestedDraft, isBirthday) {
-        mutableStateOf(
-            if (isBirthday) RecurrenceFrequency.YEARLY else RecurrenceFrequency.fromRRule(originalRRule)
-        )
+    var startDate by remember(templateEvent, suggestedDraft) { mutableStateOf(defaultStartDate) }
+    var startTime by remember(templateEvent, suggestedDraft) { mutableStateOf(defaultStartTime) }
+    var endDate by remember(templateEvent, suggestedDraft) { mutableStateOf(defaultEndDate) }
+    var endTime by remember(templateEvent, suggestedDraft) { mutableStateOf(defaultEndTime) }
+
+    var recurrencePreset by remember(templateEvent, suggestedDraft, isBirthday) {
+        mutableStateOf(if (isBirthday) RecurrencePreset.YEARLY else initialSpec.preset)
     }
-    var selectedCalendarId by remember(existingEvent, writableCalendars, isBirthday) {
+    var recurrenceEndType by remember(templateEvent, suggestedDraft) {
+        mutableStateOf(initialSpec.endType)
+    }
+    var recurrenceUntilDate by remember(templateEvent, suggestedDraft) {
+        mutableStateOf(initialSpec.untilDate ?: defaultStartDate.plusMonths(3))
+    }
+    var recurrenceCount by remember(templateEvent, suggestedDraft) {
+        mutableIntStateOf(initialSpec.count)
+    }
+    var reminderOption by remember(templateEvent) {
+        mutableStateOf(ReminderOption.fromMinutes(templateEvent?.reminderMinutes))
+    }
+
+    var selectedCalendarId by remember(templateEvent, writableCalendars, isBirthday) {
         val birthdayCal = if (isBirthday) {
             writableCalendars.firstOrNull {
                 it.name.contains("geburtstag", ignoreCase = true) ||
@@ -162,7 +186,7 @@ fun EventEditorSheet(
             }
         } else null
         mutableStateOf(
-            existingEvent?.unifiedCalendarId
+            templateEvent?.unifiedCalendarId?.takeIf { id -> writableCalendars.any { it.id == id } }
                 ?: birthdayCal?.id
                 ?: writableCalendars.firstOrNull { it.isVisible }?.id
                 ?: writableCalendars.firstOrNull()?.id
@@ -174,7 +198,10 @@ fun EventEditorSheet(
     var showEndDatePicker by remember { mutableStateOf(false) }
     var showStartTimePicker by remember { mutableStateOf(false) }
     var showEndTimePicker by remember { mutableStateOf(false) }
+    var showUntilDatePicker by remember { mutableStateOf(false) }
     var showRecurrenceMenu by remember { mutableStateOf(false) }
+    var showRecurrenceEndMenu by remember { mutableStateOf(false) }
+    var showReminderMenu by remember { mutableStateOf(false) }
     var showCalendarMenu by remember { mutableStateOf(false) }
 
     val selectedCalendar = writableCalendars.firstOrNull { it.id == selectedCalendarId }
@@ -205,14 +232,19 @@ fun EventEditorSheet(
                     onClick = onDismiss,
                     modifier = Modifier.testTag("editor_cancel_button")
                 ) {
-                    Text("Abbrechen", color = ext.accentRed, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        stringResource(R.string.action_cancel),
+                        color = ext.accentRed,
+                        style = MaterialTheme.typography.titleMedium
+                    )
                 }
                 Text(
                     text = when {
-                        isBirthday && existingEvent == null -> "Neuer Geburtstag"
-                        isBirthday -> "Geburtstag bearbeiten"
-                        existingEvent == null -> "Neuer Termin"
-                        else -> "Termin bearbeiten"
+                        isBirthday && existingEvent == null -> if (en) "New Birthday" else "Neuer Geburtstag"
+                        isBirthday -> if (en) "Edit Birthday" else "Geburtstag bearbeiten"
+                        duplicateSource != null && existingEvent == null -> if (en) "Duplicate Event" else "Termin duplizieren"
+                        existingEvent == null -> stringResource(R.string.editor_new_title)
+                        else -> stringResource(R.string.editor_edit_title)
                     },
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground
@@ -233,18 +265,24 @@ fun EventEditorSheet(
                             val candidate = endDate.toEpochMillis(endTime.hour, endTime.minute)
                             if (candidate <= sMillis) sMillis + defaultDurationMinutes * 60_000L else candidate
                         }
+                        val currentSpec = RRuleSpec(
+                            preset = recurrencePreset,
+                            endType = recurrenceEndType,
+                            untilDate = recurrenceUntilDate,
+                            count = recurrenceCount
+                        )
                         val rrule = when {
-                            recurrence == RecurrenceFrequency.NONE -> ""
-                            recurrence == initialRecurrence && originalRRule.isNotBlank() -> originalRRule.trim()
-                            else -> "FREQ=${recurrence.rruleValue}"
+                            recurrencePreset == RecurrencePreset.NONE -> ""
+                            currentSpec == initialSpec && originalRRule.isNotBlank() -> originalRRule.trim()
+                            else -> currentSpec.toRRuleString()
                         }
                         val cleanTitle = title.trim()
                         val finalTitle = if (isBirthday) {
                             when {
-                                cleanTitle.isEmpty() -> "Geburtstag"
+                                cleanTitle.isEmpty() -> if (en) "Birthday" else "Geburtstag"
                                 cleanTitle.contains("geburtstag", ignoreCase = true) ||
                                     cleanTitle.contains("birthday", ignoreCase = true) -> cleanTitle
-                                else -> "$cleanTitle Geburtstag"
+                                else -> if (en) "$cleanTitle Birthday" else "$cleanTitle Geburtstag"
                             }
                         } else {
                             cleanTitle
@@ -266,13 +304,14 @@ fun EventEditorSheet(
                             sMillis,
                             rawEnd,
                             isAllDay,
-                            rrule
+                            rrule,
+                            reminderOption.minutesBefore
                         )
                     },
                     modifier = Modifier.testTag("editor_save_button")
                 ) {
                     Text(
-                        text = if (existingEvent == null) "Hinzufügen" else "Sichern",
+                        text = if (existingEvent == null) stringResource(R.string.action_add) else stringResource(R.string.action_save),
                         color = ext.accentRed,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
@@ -310,7 +349,11 @@ fun EventEditorSheet(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "${suggestedDraft.badgeText} · Lokal erkannt, bitte prüfen",
+                                text = if (en) {
+                                    "${suggestedDraft.badgeText} · Detected locally, please verify"
+                                } else {
+                                    "${suggestedDraft.badgeText} · Lokal erkannt, bitte prüfen"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onBackground
@@ -341,7 +384,11 @@ fun EventEditorSheet(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Jährlicher Geburtstag · Alter wird automatisch berechnet",
+                                text = if (en) {
+                                    "Yearly birthday · Age is calculated automatically"
+                                } else {
+                                    "Jährlicher Geburtstag · Alter wird automatisch berechnet"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onBackground
@@ -354,7 +401,11 @@ fun EventEditorSheet(
                     FormTextFieldRow(
                         value = title,
                         onValueChange = { title = it },
-                        placeholder = if (isBirthday) "Name (z. B. Anna)" else "Titel",
+                        placeholder = if (isBirthday) {
+                            if (en) "Name (e.g. Anna)" else "Name (z. B. Anna)"
+                        } else {
+                            stringResource(R.string.editor_title_placeholder)
+                        },
                         testTag = "editor_title_input"
                     )
                     HorizontalDivider(thickness = 0.5.dp, color = ext.separator, modifier = Modifier.padding(start = 16.dp))
@@ -364,7 +415,7 @@ fun EventEditorSheet(
                             onValueChange = { input ->
                                 birthYearStr = input.filter { it.isDigit() }.take(4)
                             },
-                            placeholder = "Geburtsjahr (optional, z. B. 1995)",
+                            placeholder = if (en) "Birth year (optional, e.g. 1995)" else "Geburtsjahr (optional, z. B. 1995)",
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             testTag = "editor_birthyear_input"
                         )
@@ -372,7 +423,7 @@ fun EventEditorSheet(
                         FormTextFieldRow(
                             value = location,
                             onValueChange = { location = it },
-                            placeholder = "Ort oder Videoanruf",
+                            placeholder = stringResource(R.string.editor_location_placeholder),
                             testTag = "editor_location_input"
                         )
                     }
@@ -389,7 +440,7 @@ fun EventEditorSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Ganztägig", style = MaterialTheme.typography.bodyLarge)
+                            Text(stringResource(R.string.all_day), style = MaterialTheme.typography.bodyLarge)
                             Switch(
                                 checked = isAllDay,
                                 onCheckedChange = { isAllDay = it },
@@ -407,7 +458,10 @@ fun EventEditorSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(if (isBirthday) "Datum" else "Beginn", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            if (isBirthday) stringResource(R.string.editor_date) else stringResource(R.string.editor_start),
+                            style = MaterialTheme.typography.bodyLarge
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             DateTimePill(
                                 text = "${startDate.formatGermanShort()} ${startDate.year}",
@@ -432,7 +486,7 @@ fun EventEditorSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Ende", style = MaterialTheme.typography.bodyLarge)
+                            Text(stringResource(R.string.editor_end), style = MaterialTheme.typography.bodyLarge)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 DateTimePill(
                                     text = "${endDate.formatGermanShort()} ${endDate.year}",
@@ -448,19 +502,21 @@ fun EventEditorSheet(
                         }
                         HorizontalDivider(thickness = 0.5.dp, color = ext.separator, modifier = Modifier.padding(start = 16.dp))
 
+                        // Extended Recurrence Preset Picker
                         Box {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { showRecurrenceMenu = true }
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                                    .testTag("editor_recurrence_row"),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Wiederholung", style = MaterialTheme.typography.bodyLarge)
+                                Text(stringResource(R.string.detail_recurrence), style = MaterialTheme.typography.bodyLarge)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = recurrence.labelDe,
+                                        text = recurrencePreset.localizedLabel(),
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -477,15 +533,175 @@ fun EventEditorSheet(
                                 expanded = showRecurrenceMenu,
                                 onDismissRequest = { showRecurrenceMenu = false }
                             ) {
-                                RecurrenceFrequency.entries.forEach { freq ->
+                                RecurrencePreset.entries.forEach { preset ->
                                     DropdownMenuItem(
-                                        text = { Text(freq.labelDe) },
+                                        text = { Text(preset.localizedLabel()) },
                                         onClick = {
-                                            recurrence = freq
+                                            recurrencePreset = preset
+                                            if (preset == RecurrencePreset.NONE) {
+                                                recurrenceEndType = RecurrenceEndType.NEVER
+                                            }
                                             showRecurrenceMenu = false
                                         }
                                     )
                                 }
+                            }
+                        }
+
+                        // Optional Recurrence End Condition
+                        if (recurrencePreset != RecurrencePreset.NONE) {
+                            HorizontalDivider(thickness = 0.5.dp, color = ext.separator, modifier = Modifier.padding(start = 16.dp))
+                            Box {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showRecurrenceEndMenu = true }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                                        .testTag("editor_recurrence_end_row"),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(stringResource(R.string.editor_recurrence_end), style = MaterialTheme.typography.bodyLarge)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = recurrenceEndType.localizedLabel(),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = showRecurrenceEndMenu,
+                                    onDismissRequest = { showRecurrenceEndMenu = false }
+                                ) {
+                                    RecurrenceEndType.entries.forEach { endOpt ->
+                                        DropdownMenuItem(
+                                            text = { Text(endOpt.localizedLabel()) },
+                                            onClick = {
+                                                recurrenceEndType = endOpt
+                                                showRecurrenceEndMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (recurrenceEndType == RecurrenceEndType.UNTIL_DATE) {
+                                HorizontalDivider(thickness = 0.5.dp, color = ext.separator, modifier = Modifier.padding(start = 16.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        if (en) "Repeat until" else "Wiederholen bis",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    DateTimePill(
+                                        text = "${recurrenceUntilDate.formatGermanShort()} ${recurrenceUntilDate.year}",
+                                        onClick = { showUntilDatePicker = true }
+                                    )
+                                }
+                            } else if (recurrenceEndType == RecurrenceEndType.COUNT) {
+                                HorizontalDivider(thickness = 0.5.dp, color = ext.separator, modifier = Modifier.padding(start = 16.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        stringResource(R.string.editor_recurrence_count_label),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        DateTimePill(
+                                            text = "−",
+                                            onClick = { recurrenceCount = (recurrenceCount - 1).coerceAtLeast(1) }
+                                        )
+                                        Text(
+                                            text = recurrenceCount.toString(),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        DateTimePill(
+                                            text = "+",
+                                            onClick = { recurrenceCount = (recurrenceCount + 1).coerceAtMost(999) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 0.5.dp, color = ext.separator, modifier = Modifier.padding(start = 16.dp))
+
+                    // Reminder Picker
+                    Box {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showReminderMenu = true }
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .testTag("editor_reminder_row"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = if (reminderOption != ReminderOption.NONE) ext.accentRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.editor_reminder_label), style = MaterialTheme.typography.bodyLarge)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = reminderOption.localizedLabel(),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = showReminderMenu,
+                            onDismissRequest = { showReminderMenu = false }
+                        ) {
+                            ReminderOption.entries.forEach { opt ->
+                                DropdownMenuItem(
+                                    text = { Text(opt.localizedLabel()) },
+                                    onClick = {
+                                        reminderOption = opt
+                                        showReminderMenu = false
+                                        if (opt != ReminderOption.NONE) {
+                                            onRequestNotificationPermission()
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
@@ -503,7 +719,7 @@ fun EventEditorSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Kalender", style = MaterialTheme.typography.bodyLarge)
+                            Text(stringResource(R.string.detail_calendar), style = MaterialTheme.typography.bodyLarge)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     modifier = Modifier
@@ -516,7 +732,7 @@ fun EventEditorSheet(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(
-                                        text = selectedCalendar?.name ?: "Persönlich",
+                                        text = selectedCalendar?.name ?: if (en) "Personal" else "Persönlich",
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -578,7 +794,7 @@ fun EventEditorSheet(
                     FormTextFieldRow(
                         value = description,
                         onValueChange = { description = it },
-                        placeholder = "Notizen",
+                        placeholder = stringResource(R.string.editor_notes_placeholder),
                         singleLine = false,
                         minLines = 3,
                         testTag = "editor_notes_input"
@@ -605,7 +821,7 @@ fun EventEditorSheet(
                 }) { Text("OK", color = ext.accentRed) }
             },
             dismissButton = {
-                TextButton(onClick = { showStartDatePicker = false }) { Text("Abbrechen") }
+                TextButton(onClick = { showStartDatePicker = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         ) {
             DatePicker(state = state)
@@ -628,7 +844,30 @@ fun EventEditorSheet(
                 }) { Text("OK", color = ext.accentRed) }
             },
             dismissButton = {
-                TextButton(onClick = { showEndDatePicker = false }) { Text("Abbrechen") }
+                TextButton(onClick = { showEndDatePicker = false }) { Text(stringResource(R.string.action_cancel)) }
+            }
+        ) {
+            DatePicker(state = state)
+        }
+    }
+
+    if (showUntilDatePicker) {
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = recurrenceUntilDate.toEpochMillis(12, 0, TimeZone.getTimeZone("UTC"))
+        )
+        DatePickerDialog(
+            onDismissRequest = { showUntilDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { millis ->
+                        val picked = CalDate.fromEpochMillis(millis, TimeZone.getTimeZone("UTC"))
+                        recurrenceUntilDate = if (picked < startDate) startDate else picked
+                    }
+                    showUntilDatePicker = false
+                }) { Text("OK", color = ext.accentRed) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUntilDatePicker = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         ) {
             DatePicker(state = state)
@@ -661,7 +900,7 @@ fun EventEditorSheet(
                 }) { Text("OK", color = ext.accentRed) }
             },
             dismissButton = {
-                TextButton(onClick = { showStartTimePicker = false }) { Text("Abbrechen") }
+                TextButton(onClick = { showStartTimePicker = false }) { Text(stringResource(R.string.action_cancel)) }
             },
             text = { TimePicker(state = timeState) }
         )
@@ -679,22 +918,14 @@ fun EventEditorSheet(
                 TextButton(onClick = {
                     val picked = CalTime(timeState.hour, timeState.minute)
                     if (endDate == startDate && picked <= startTime) {
-                        val totalEndMin = startTime.hour * 60 + startTime.minute + defaultDurationMinutes
-                        if (totalEndMin >= 24 * 60) {
-                            endDate = startDate.plusDays(1)
-                            val wrapped = totalEndMin - 24 * 60
-                            endTime = CalTime(wrapped / 60, wrapped % 60)
-                        } else {
-                            endTime = CalTime(totalEndMin / 60, totalEndMin % 60)
-                        }
-                    } else {
-                        endTime = picked
+                        endDate = startDate.plusDays(1)
                     }
+                    endTime = picked
                     showEndTimePicker = false
                 }) { Text("OK", color = ext.accentRed) }
             },
             dismissButton = {
-                TextButton(onClick = { showEndTimePicker = false }) { Text("Abbrechen") }
+                TextButton(onClick = { showEndTimePicker = false }) { Text(stringResource(R.string.action_cancel)) }
             },
             text = { TimePicker(state = timeState) }
         )

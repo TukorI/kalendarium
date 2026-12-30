@@ -100,9 +100,9 @@ object CalDavXmlParser {
                         }
                         inResponse && local.equals("supported-calendar-component-set", ignoreCase = true) -> {
                             inSupportedComp = true
-                            hasCompRestriction = true
                         }
                         inSupportedComp && local.equals("comp", ignoreCase = true) -> {
+                            hasCompRestriction = true
                             val nameAttr = parser.getAttributeValue(null, "name")
                             if (nameAttr.equals("VEVENT", ignoreCase = true)) {
                                 supportsVEvent = true

@@ -7,11 +7,29 @@
 
 **Kalendarium** ist eine 100 % quelloffene, datenschutzfreundliche und trackerfreie Android-Kalender-App im klaren, minimalistischen Design. Sie unterstützt **DAVx⁵** / Android-Systemkalender, direkte **CalDAV**-Server (HTTPS) sowie rein lokale Offline-Kalender – vorbereitet für **F-Droid** und **IzzyOnDroid**.
 
+![Kalendarium Banner](fastlane/metadata/android/de-DE/images/featureGraphic.png)
+
+## Vorschau / Screenshots
+
+| Monatsansicht | Tagesansicht | Jahresübersicht | Einstellungen |
+| :---: | :---: | :---: | :---: |
+| ![Screenshot 1](fastlane/metadata/android/de-DE/images/phoneScreenshots/1.png) | ![Screenshot 2](fastlane/metadata/android/de-DE/images/phoneScreenshots/2.png) | ![Screenshot 3](fastlane/metadata/android/de-DE/images/phoneScreenshots/3.png) | ![Screenshot 4](fastlane/metadata/android/de-DE/images/phoneScreenshots/4.png) |
+
+*(Alle Store-Grafiken liegen unter `fastlane/metadata/android/de-DE/images/` und `fastlane/metadata/android/en-US/images/`.)*
+
 ---
 
 ## Funktionen
 
-- **Übersichtliche Ansichten:** Jahresübersicht, Monatsansicht (Split-Modus mit Tagesagenda & Vollbild-Raster) sowie 24-Stunden-Tageszeitachse mit Überlappungs-Layout.
+- **Übersichtliche Ansichten:** Jahresübersicht, Monatsansicht (Split-Modus mit Tagesagenda & Vollbild-Raster), wischbare **7-Tage-Wochenansicht** sowie 24-Stunden-Tageszeitachse mit Überlappungs-Layout.
+- **Drag & Drop zum schnellen Verschieben:** Termine in der Tageszeitachse gedrückt halten und vertikal im 15-Minuten-Raster mit haptischem Feedback und Live-Zeitanzeige verschieben.
+- **Lokale Erinnerungen & Benachrichtigungen:** Zuverlässige lokale Termin-Erinnerungen (inkl. `VALARM`-Synchronisation über `.ics`/CalDAV und `CalendarContract.Reminders`) über `AlarmManager` ohne die eingeschränkte Berechtigung `SCHEDULE_EXACT_ALARM`. Automatische Wiederherstellung nach Geräteneustart.
+- **Homescreen-Widgets:** Kompaktes Tages-Widget (*Kalendarium Heute*) und Agenda-Widget (*Kalendarium Agenda*) mit deinen nächsten Terminen direkt auf dem Startbildschirm.
+- **Offline-Feiertage (D/A/CH):** Gesetzliche Feiertage für Deutschland (bundesweit sowie alle 16 Bundesländer), Österreich und die Schweiz – 100 % lokal über den Gaußschen Osteralgorithmus berechnet, ganz ohne Internetverbindung.
+- **Erweiterte Wiederholungsregeln:** Nie, täglich, **werktags (Mo–Fr)** (`BYDAY`), wöchentlich, **alle 2 Wochen** (`INTERVAL=2`), monatlich oder jährlich – wahlweise unbegrenzt, **bis Datum** (`UNTIL`) oder nach **Anzahl** (`COUNT`).
+- **Duplizieren, Teilen & klickbare Inhalte:** Termine mit einem Tipp duplizieren oder teilen (`ACTION_SEND`). Orte öffnen die Karten-App (`geo:`), Weblinks und Telefonnummern in Notizen sind direkt antippbar.
+- **Automatische CalDAV-Hintergrund-Synchronisation:** Konfigurierbares Sync-Intervall (*Aus*, *1 Std.*, *3 Std.*, *6 Std.*, *24 Std.*) via `WorkManager` nur bei bestehender Netzwerkverbindung.
+- **Zweisprachig (Deutsch & Englisch):** Vollständig lokalisiert in Deutsch und Englisch inkl. Datums-, Wochentags- und Feiertagsnamen.
 - **Dunkel- & Hellmodus:** Ruhiges, kontrastreiches Design mit automatischer Systemanpassung oder fester Auswahl.
 - **Native DAVx⁵- & Systemkalender-Integration:** Vollständiges Lesen, Erstellen, Bearbeiten und Löschen über Android `CalendarContract`.
 - **Optionale direkte CalDAV-Anbindung (RFC 4791):** Kompatibel mit Nextcloud, Radicale, Baïkal, Mailbox.org, Posteo, Fastmail und weiteren Standard-Servern.
@@ -22,10 +40,23 @@
   - Lokale Datenbanken und Einstellungen sind explizit von Cloud-Backups und Geräte-Transfers ausgeschlossen.
 - **Smarte Offline-Terminerkennung:**
   - Text im Browser oder in E-Mails markieren und über **„Als Termin vorschlagen“** direkt in den Editor übernehmen.
-  - Erkennt deutsche Datums- und Zeitformate sowie Orte zu 100 % lokal ohne Cloud oder KI.
+  - Erkennt Datums- und Zeitformate sowie Orte zu 100 % lokal ohne Cloud oder KI.
   - Öffnet `.ics`-Dateien und Android-Termin-Intents direkt als vorausgefüllten Entwurf.
-- **Geburtstage & Wiederkehrende Termine:** Jährliche Geburtstage mit automatischer Altersberechnung, ISO-8601-Kalenderwochen (KW), flexibler Wochenstart (Montag/Sonntag) sowie `.ics`-Import und -Export.
-- **0 % Tracker, 0 % Werbung, 0 % Telemetrie:** Ausschließlich quelloffene Apache-2.0-Bibliotheken (AndroidX, Jetpack Compose, Room, DataStore, OkHttp) und lokal gebündelte Open-Source-Schriften (*Inter* & *JetBrains Mono*, SIL OFL 1.1).
+- **Geburtstage & `.ics`:** Jährliche Geburtstage mit automatischer Altersberechnung, ISO-8601-Kalenderwochen (KW), flexibler Wochenstart (Montag/Sonntag) sowie `.ics`-Import und -Export.
+- **0 % Tracker, 0 % Werbung, 0 % Telemetrie:** Ausschließlich quelloffene Apache-2.0-Bibliotheken (AndroidX, Jetpack Compose, Room, DataStore, WorkManager, OkHttp) und lokal gebündelte Open-Source-Schriften (*Inter* & *JetBrains Mono*, SIL OFL 1.1).
+
+---
+
+## Berechtigungen (transparent & minimal)
+
+| Berechtigung | Zweck |
+| :--- | :--- |
+| `READ_CALENDAR` / `WRITE_CALENDAR` | Optional für DAVx⁵- und Android-Systemkalender |
+| `POST_NOTIFICATIONS` | Optional ab Android 13 für lokale Termin-Erinnerungen |
+| `RECEIVE_BOOT_COMPLETED` | Plant gespeicherte Erinnerungen nach einem Geräteneustart neu |
+| `INTERNET` | Nur bei aktivierter direkter CalDAV-Synchronisation (HTTPS) |
+
+Es werden keine Tracking-, Standort-, Kontakt- oder Speicher-Berechtigungen angefordert.
 
 ---
 

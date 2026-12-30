@@ -16,8 +16,10 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -47,15 +50,18 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,14 +69,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.times
+import androidx.compose.ui.zIndex
+import com.example.R
 import com.example.domain.CalDate
 import com.example.domain.CalTime
 import com.example.domain.UnifiedEvent
@@ -83,6 +93,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val HOUR_HEIGHT: Dp = 64.dp
 private const val DAY_PAGER_ORIGIN = 5000
@@ -172,8 +183,9 @@ fun DayTimelineScreen(
     occurrences: List<UnifiedOccurrence>,
     onSelectDate: (CalDate) -> Unit,
     onShiftWeek: (Int) -> Unit,
-    onEventClick: (UnifiedEvent) -> Unit,
+    onEventClick: (UnifiedOccurrence) -> Unit,
     onEmptyHourClick: (Int) -> Unit,
+    onRescheduleEvent: (UnifiedEvent, Long, Long) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val ext = LocalKalenderColors.current
@@ -182,6 +194,7 @@ fun DayTimelineScreen(
     val anchorDate = remember { today }
     val weekStart = selectedDate.startOfWeek(firstDayMonday)
     val weekDays = (0 until 7).map { weekStart.plusDays(it) }
+    val weekdayInitials = CalDate.weekdaysInitialLocalized()
 
     val occurrencesByDate = remember(occurrences) {
         occurrences.groupBy { it.occurrenceDate }
@@ -205,9 +218,10 @@ fun DayTimelineScreen(
     )
     val currentSelectedDate by rememberUpdatedState(selectedDate)
     val currentOnSelectDate by rememberUpdatedState(onSelectDate)
+    val currentOnRescheduleEvent by rememberUpdatedState(onRescheduleEvent)
 
     LaunchedEffect(targetPage) {
-        if (!pagerState.isScrollInProgress && pagerState.currentPage != targetPage) {
+        if (pagerState.currentPage != targetPage) {
             val distance = abs(pagerState.currentPage - targetPage)
             runCatching {
                 if (distance <= 7) {
@@ -234,6 +248,7 @@ fun DayTimelineScreen(
     }
 
     val density = LocalDensity.current
+    val hourHeightPx = remember(density) { with(density) { HOUR_HEIGHT.toPx() } }
     val defaultScrollPx = remember(density, today, selectedDate) {
         val targetHour = if (selectedDate == today) {
             (nowTime.hour - 1).coerceIn(6, 17)
@@ -262,7 +277,7 @@ fun DayTimelineScreen(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    contentDescription = "Vorherige Woche",
+                    contentDescription = stringResource(R.string.cd_prev_week),
                     tint = ext.accentRed
                 )
             }
@@ -273,7 +288,7 @@ fun DayTimelineScreen(
                 weekDays.forEach { day ->
                     val isToday = day == today
                     val isSelected = day == selectedDate
-                    val dayInitial = CalDate.GERMAN_WEEKDAYS_INITIAL[day.dayOfWeekIso() - 1]
+                    val dayInitial = weekdayInitials[day.dayOfWeekIso() - 1]
                     val circleScale by animateFloatAsState(
                         targetValue = if (isSelected) 1f else 0.72f,
                         animationSpec = KalendariumMotion.tactileSpring(),
@@ -301,14 +316,16 @@ fun DayTimelineScreen(
 
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSelectDate(day)
                             }
-                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                            .padding(horizontal = 2.dp, vertical = 4.dp)
                             .testTag("week_strip_day_${day.toIsoString()}")
                     ) {
                         Text(
@@ -346,13 +363,13 @@ fun DayTimelineScreen(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = "Nächste Woche",
+                    contentDescription = stringResource(R.string.cd_next_week),
                     tint = ext.accentRed
                 )
             }
         }
 
-        // Full German Date Banner with directional slide
+        // Full Date Banner with directional slide
         AnimatedContent(
             targetState = selectedDate,
             transitionSpec = {
@@ -392,7 +409,7 @@ fun DayTimelineScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Ganztägig",
+                        text = stringResource(R.string.all_day),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.width(56.dp)
@@ -401,39 +418,41 @@ fun DayTimelineScreen(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        allDayEvents.forEach { occ ->
-                            val color = Color(occ.calendarColorHex)
-                            val interaction = remember { MutableInteractionSource() }
-                            Surface(
-                                color = color.copy(alpha = 0.22f),
-                                shape = RoundedCornerShape(6.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .pressScale(interaction, pressedScale = 0.98f)
-                                    .clickable(
-                                        interactionSource = interaction,
-                                        indication = ripple(),
-                                        onClick = { onEventClick(occ.event) }
-                                    )
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                        allDayEvents.forEachIndexed { idx, occ ->
+                            key("${occ.event.id}_${occ.startMillis}_$idx") {
+                                val color = Color(occ.calendarColorHex)
+                                val interaction = remember { MutableInteractionSource() }
+                                Surface(
+                                    color = color.copy(alpha = 0.22f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .pressScale(interaction, pressedScale = 0.98f)
+                                        .clickable(
+                                            interactionSource = interaction,
+                                            indication = ripple(),
+                                            onClick = { onEventClick(occ) }
+                                        )
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(3.dp)
-                                            .height(14.dp)
-                                            .background(color, RoundedCornerShape(2.dp))
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = occ.formatDisplayTitle(),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = color,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(3.dp)
+                                                .height(14.dp)
+                                                .background(color, RoundedCornerShape(2.dp))
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = occ.formatDisplayTitle(),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = color,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -467,6 +486,12 @@ fun DayTimelineScreen(
                 }
             }
 
+            LaunchedEffect(sharedScrollPx.intValue, pagerState.settledPage) {
+                if (pagerState.settledPage != page && !pageScrollState.isScrollInProgress) {
+                    pageScrollState.scrollTo(sharedScrollPx.intValue)
+                }
+            }
+
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
@@ -493,7 +518,7 @@ fun DayTimelineScreen(
                             verticalAlignment = Alignment.Top
                         ) {
                             Text(
-                                text = String.format(Locale.GERMANY, "%02d:00", hour),
+                                text = String.format(Locale.US, "%02d:00", hour),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier
@@ -510,70 +535,156 @@ fun DayTimelineScreen(
                         }
                     }
 
-                    // Timed Event Blocks (with overlap columns, multi-day clamping, and tactile press)
-                    timedLayouts.forEach { block ->
+                    // Timed Event Blocks with Long-Press & Vertical Drag Reschedule (15-min snap)
+                    timedLayouts.forEachIndexed { idx, block ->
                         val occ = block.occurrence
-                        val colGap = 3.dp
-                        val colWidth = (timelineTotalWidth - colGap * (block.columnCount - 1)) / block.columnCount
-                        val xOffset = timelineLeftMargin + block.columnIndex * (colWidth + colGap)
-                        val topOffset = (block.startMinutes / 60f) * HOUR_HEIGHT + 8.dp
-                        val blockHeight = ((block.durationMinutes / 60f) * HOUR_HEIGHT).coerceAtLeast(28.dp)
-                        val color = Color(occ.calendarColorHex)
-                        val startTime = CalTime.fromEpochMillis(occ.startMillis)
-                        val endTime = CalTime.fromEpochMillis(occ.endMillis)
-                        val interaction = remember { MutableInteractionSource() }
+                        key("${occ.event.id}_${occ.startMillis}_${block.startMinutes}_$idx") {
+                            val colGap = 3.dp
+                            val colWidth = (timelineTotalWidth - colGap * (block.columnCount - 1)) / block.columnCount
+                            val xOffset = timelineLeftMargin + block.columnIndex * (colWidth + colGap)
+                            val blockHeight = ((block.durationMinutes / 60f) * HOUR_HEIGHT).coerceAtLeast(28.dp)
+                            val color = Color(occ.calendarColorHex)
+                            val interaction = remember { MutableInteractionSource() }
+                            val canDrag = !occ.event.isReadOnly
 
-                        Surface(
-                            color = color.copy(alpha = 0.22f),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier
-                                .offset(x = xOffset, y = topOffset)
-                                .width(colWidth)
-                                .height(blockHeight)
-                                .pressScale(interaction, pressedScale = 0.97f)
-                                .clickable(
-                                    interactionSource = interaction,
-                                    indication = ripple(),
-                                    onClick = { onEventClick(occ.event) }
-                                )
-                                .testTag("timeline_event_${occ.event.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxSize(),
-                                verticalAlignment = Alignment.CenterVertically
+                            var isDragging by remember { mutableStateOf(false) }
+                            var rawDragPx by remember { mutableFloatStateOf(0f) }
+                            var snappedDeltaMinutes by remember { mutableIntStateOf(0) }
+
+                            val effectiveStartMin = (block.startMinutes + snappedDeltaMinutes)
+                                .coerceIn(0, (24 * 60 - 15).coerceAtLeast(0))
+                            val clampedDeltaMinutes = effectiveStartMin - block.startMinutes
+                            val topOffset = (effectiveStartMin / 60f) * HOUR_HEIGHT + 8.dp
+
+                            val previewStartMillis = occ.startMillis + clampedDeltaMinutes * 60_000L
+                            val previewEndMillis = occ.endMillis + clampedDeltaMinutes * 60_000L
+                            val startTime = CalTime.fromEpochMillis(previewStartMillis)
+                            val endTime = CalTime.fromEpochMillis(previewEndMillis)
+
+                            Box(
+                                modifier = Modifier
+                                    .zIndex(if (isDragging) 20f else 1f)
+                                    .offset(x = xOffset, y = topOffset)
+                                    .width(colWidth)
                             ) {
-                                Box(
+                                // Floating live time pill above the block while dragging
+                                if (isDragging) {
+                                    Surface(
+                                        color = ext.accentRed,
+                                        shape = RoundedCornerShape(999.dp),
+                                        shadowElevation = 4.dp,
+                                        modifier = Modifier
+                                            .offset(y = (-24).dp)
+                                            .align(Alignment.TopStart)
+                                    ) {
+                                        Text(
+                                            text = "${startTime.format24h()} – ${endTime.format24h()}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    color = color.copy(alpha = if (isDragging) 0.36f else 0.22f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = if (isDragging) BorderStroke(1.5.dp, ext.accentRed) else null,
+                                    shadowElevation = if (isDragging) 6.dp else 0.dp,
                                     modifier = Modifier
-                                        .width(4.dp)
+                                        .fillMaxWidth()
                                         .height(blockHeight)
-                                        .background(color)
-                                )
-                                Column(
-                                    modifier = Modifier
-                                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                                        .weight(1f)
+                                        .pressScale(interaction, pressedScale = 0.97f)
+                                        .then(
+                                            if (canDrag) {
+                                                Modifier.pointerInput(occ.event.id, occ.startMillis, hourHeightPx) {
+                                                    detectDragGesturesAfterLongPress(
+                                                        onDragStart = {
+                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            isDragging = true
+                                                            rawDragPx = 0f
+                                                            snappedDeltaMinutes = 0
+                                                        },
+                                                        onDrag = { change, dragAmount ->
+                                                            change.consume()
+                                                            rawDragPx += dragAmount.y
+                                                            val rawMins = (rawDragPx / hourHeightPx) * 60f
+                                                            val nextSnap = (rawMins / 15f).roundToInt() * 15
+                                                            if (nextSnap != snappedDeltaMinutes) {
+                                                                snappedDeltaMinutes = nextSnap
+                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                        },
+                                                        onDragEnd = {
+                                                            val finalDelta = ((block.startMinutes + snappedDeltaMinutes)
+                                                                .coerceIn(0, 24 * 60 - 15) - block.startMinutes)
+                                                            isDragging = false
+                                                            rawDragPx = 0f
+                                                            snappedDeltaMinutes = 0
+                                                            if (finalDelta != 0) {
+                                                                val deltaMs = finalDelta * 60_000L
+                                                                currentOnRescheduleEvent(
+                                                                    occ.event,
+                                                                    occ.event.startMillis + deltaMs,
+                                                                    occ.event.endMillis + deltaMs
+                                                                )
+                                                            }
+                                                        },
+                                                        onDragCancel = {
+                                                            isDragging = false
+                                                            rawDragPx = 0f
+                                                            snappedDeltaMinutes = 0
+                                                        }
+                                                    )
+                                                }
+                                            } else Modifier
+                                        )
+                                        .clickable(
+                                            interactionSource = interaction,
+                                            indication = ripple(),
+                                            onClick = { onEventClick(occ) }
+                                        )
+                                        .testTag("timeline_event_${occ.event.id}")
                                 ) {
-                                    Text(
-                                        text = occ.formatDisplayTitle(),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = color,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (block.durationMinutes >= 40) {
-                                        val sub = buildString {
-                                            append("${startTime.format24h()} – ${endTime.format24h()}")
-                                            if (occ.event.location.isNotBlank()) {
-                                                append(" · ${occ.event.location}")
+                                    Row(
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(4.dp)
+                                                .height(blockHeight)
+                                                .background(color)
+                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                                .weight(1f)
+                                        ) {
+                                            Text(
+                                                text = occ.formatDisplayTitle(),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = color,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (block.durationMinutes >= 40) {
+                                                val sub = buildString {
+                                                    append("${startTime.format24h()} – ${endTime.format24h()}")
+                                                    if (occ.event.location.isNotBlank()) {
+                                                        append(" · ${occ.event.location}")
+                                                    }
+                                                }
+                                                Text(
+                                                    text = sub,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                         }
-                                        Text(
-                                            text = sub,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
                                     }
                                 }
                             }
@@ -606,7 +717,8 @@ fun DayTimelineScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .offset(x = timelineLeftMargin - 7.dp, y = nowOffset - 6.dp),
+                                .offset(y = nowOffset - 6.dp)
+                                .padding(start = timelineLeftMargin - 7.dp, end = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(

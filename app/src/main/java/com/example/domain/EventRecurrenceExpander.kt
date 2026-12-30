@@ -13,10 +13,20 @@ data class EventOccurrence(
 )
 
 /**
- * Expands single, multi-day, and recurring events (including INTERVAL, COUNT, and UNTIL)
+ * Expands single, multi-day, and recurring events (including INTERVAL, BYDAY, COUNT, and UNTIL)
  * into concrete day-scoped occurrences.
  */
 object EventRecurrenceExpander {
+
+    private val BYDAY_TO_ISO = mapOf(
+        "MO" to 1,
+        "TU" to 2,
+        "WE" to 3,
+        "TH" to 4,
+        "FR" to 5,
+        "SA" to 6,
+        "SU" to 7
+    )
 
     fun expandUnifiedForRange(
         events: List<UnifiedEvent>,
@@ -27,7 +37,7 @@ object EventRecurrenceExpander {
         val result = mutableListOf<UnifiedOccurrence>()
         for (event in events) {
             val cal = calendarLookup[event.unifiedCalendarId]
-            val calName = cal?.name ?: "Kalender"
+            val calName = cal?.name ?: if (CalDate.isEnglishLocale()) "Calendar" else "Kalender"
             val calColor = cal?.colorHex ?: 0xFF0A84FFL
             val freq = RecurrenceFrequency.fromRRule(event.recurrenceRule)
 
@@ -63,70 +73,36 @@ object EventRecurrenceExpander {
                 val hasExplicitCount = params.containsKey("COUNT")
                 val explicitCount = params["COUNT"]?.toIntOrNull() ?: Int.MAX_VALUE
                 val untilDate = params["UNTIL"]?.let { parseRRuleUntilDate(it) }
+                val byDayIsoSet = parseByDayIso(params["BYDAY"])
 
                 val baseStartDate = CalDate.fromEpochMillis(event.startMillis)
                 val durationMillis = (event.endMillis - event.startMillis).coerceAtLeast(0L)
-                val durationDays = (durationMillis / 86_400_000L).toInt()
-                var occurrenceStart = baseStartDate
-                var countEmitted = 0
-
-                // For infinite recurrences without COUNT, fast-forward occurrenceStart
-                // close to rangeStart so historical events from years ago are not dropped
-                if (!hasExplicitCount && occurrenceStart < rangeStart) {
-                    when (freq) {
-                        RecurrenceFrequency.DAILY -> {
-                            val diffDays = occurrenceStart.daysUntil(rangeStart)
-                            val step = interval
-                            val skips = (diffDays / step).coerceAtLeast(0)
-                            if (skips > 1) {
-                                occurrenceStart = occurrenceStart.plusDays((skips - 1) * step)
-                            }
-                        }
-                        RecurrenceFrequency.WEEKLY -> {
-                            val diffDays = occurrenceStart.daysUntil(rangeStart)
-                            val step = 7 * interval
-                            val skips = (diffDays / step).coerceAtLeast(0)
-                            if (skips > 1) {
-                                occurrenceStart = occurrenceStart.plusDays((skips - 1) * step)
-                            }
-                        }
-                        RecurrenceFrequency.MONTHLY -> {
-                            val diffMonths = (rangeStart.year - occurrenceStart.year) * 12 +
-                                (rangeStart.month - occurrenceStart.month)
-                            val skips = (diffMonths / interval).coerceAtLeast(0)
-                            if (skips > 1) {
-                                occurrenceStart = occurrenceStart.plusMonths((skips - 1) * interval)
-                            }
-                        }
-                        RecurrenceFrequency.YEARLY -> {
-                            val diffYears = (rangeStart.year - occurrenceStart.year).coerceAtLeast(0)
-                            val skips = (diffYears / interval).coerceAtLeast(0)
-                            if (skips > 1) {
-                                occurrenceStart = occurrenceStart.plusYears((skips - 1) * interval)
-                            }
-                        }
-                        RecurrenceFrequency.NONE -> Unit
-                    }
+                val allDaySpanDays = if (event.isAllDay) {
+                    baseStartDate.daysUntil(CalDate.fromEpochMillis(event.endMillis)).coerceAtLeast(0)
+                } else {
+                    0
                 }
+                val startTime = CalTime.fromEpochMillis(event.startMillis)
 
-                var safetyIterations = 0
-                while (occurrenceStart <= rangeEnd && countEmitted < explicitCount && safetyIterations < 2000) {
-                    safetyIterations++
-                    if (untilDate != null && occurrenceStart > untilDate) break
-
-                    val time = CalTime.fromEpochMillis(event.startMillis)
+                fun emitOccurrence(occurrenceStart: CalDate) {
                     val occStartMillis = if (event.isAllDay) {
                         occurrenceStart.toEpochMillis(0, 0)
                     } else {
-                        occurrenceStart.toEpochMillis(time.hour, time.minute)
+                        occurrenceStart.toEpochMillis(startTime.hour, startTime.minute)
                     }
-                    val occEndMillis = occStartMillis + durationMillis
                     val occEndDay = if (event.isAllDay) {
-                        occurrenceStart.plusDays(durationDays)
+                        occurrenceStart.plusDays(allDaySpanDays)
                     } else {
-                        CalDate.fromEpochMillis((occEndMillis - 1L).coerceAtLeast(occStartMillis))
+                        val timedEnd = occStartMillis + durationMillis
+                        CalDate.fromEpochMillis((timedEnd - 1L).coerceAtLeast(occStartMillis))
                             .let { if (it < occurrenceStart) occurrenceStart else it }
                     }
+                    val occEndMillis = if (event.isAllDay) {
+                        occEndDay.toEpochMillis(23, 59)
+                    } else {
+                        occStartMillis + durationMillis
+                    }
+
                     if (occEndDay >= rangeStart && occurrenceStart <= rangeEnd) {
                         val clampedStart = if (occurrenceStart < rangeStart) rangeStart else occurrenceStart
                         val clampedEnd = if (occEndDay > rangeEnd) rangeEnd else occEndDay
@@ -146,14 +122,73 @@ object EventRecurrenceExpander {
                             cursor = cursor.plusDays(1)
                         }
                     }
+                }
 
-                    countEmitted++
-                    occurrenceStart = when (freq) {
-                        RecurrenceFrequency.DAILY -> occurrenceStart.plusDays(interval)
-                        RecurrenceFrequency.WEEKLY -> occurrenceStart.plusDays(7 * interval)
-                        RecurrenceFrequency.MONTHLY -> occurrenceStart.plusMonths(interval)
-                        RecurrenceFrequency.YEARLY -> occurrenceStart.plusYears(interval)
-                        RecurrenceFrequency.NONE -> break
+                if (freq == RecurrenceFrequency.WEEKLY && byDayIsoSet.isNotEmpty()) {
+                    // Week-by-week expansion supporting multi-weekday BYDAY (e.g., MO,TU,WE,TH,FR)
+                    val sortedDays = byDayIsoSet.sorted()
+                    val baseWeekMonday = baseStartDate.startOfWeek(firstDayMonday = true)
+                    var weekIndex = 0
+                    if (!hasExplicitCount && baseWeekMonday < rangeStart) {
+                        val weeksToSkip = (baseWeekMonday.daysUntil(rangeStart) / (7 * interval)).coerceAtLeast(0)
+                        if (weeksToSkip > 1) weekIndex = weeksToSkip - 1
+                    }
+                    var emittedTotal = 0
+                    var safetyWeeks = 0
+                    outer@ while (emittedTotal < explicitCount && safetyWeeks < 2000) {
+                        safetyWeeks++
+                        val weekMonday = baseWeekMonday.plusDays(weekIndex * 7 * interval)
+                        if (weekMonday > rangeEnd) break
+                        if (untilDate != null && weekMonday > untilDate) break
+
+                        for (isoDay in sortedDays) {
+                            val candidate = weekMonday.plusDays(isoDay - 1)
+                            if (candidate < baseStartDate) continue
+                            if (untilDate != null && candidate > untilDate) break@outer
+                            if (candidate > rangeEnd) break@outer
+                            emitOccurrence(candidate)
+                            emittedTotal++
+                            if (emittedTotal >= explicitCount) break@outer
+                        }
+                        weekIndex++
+                    }
+                } else {
+                    fun dateForStep(step: Int): CalDate = when (freq) {
+                        RecurrenceFrequency.DAILY -> baseStartDate.plusDays(step * interval)
+                        RecurrenceFrequency.WEEKLY -> baseStartDate.plusDays(step * 7 * interval)
+                        RecurrenceFrequency.MONTHLY -> baseStartDate.plusMonths(step * interval)
+                        RecurrenceFrequency.YEARLY -> baseStartDate.plusYears(step * interval)
+                        RecurrenceFrequency.NONE -> baseStartDate
+                    }
+
+                    // For infinite recurrences without COUNT, fast-forward stepIndex close to rangeStart
+                    // so historical events from years ago are never dropped and day-of-month never drifts
+                    var stepIndex = 0
+                    if (!hasExplicitCount && baseStartDate < rangeStart) {
+                        val skips = when (freq) {
+                            RecurrenceFrequency.DAILY -> (baseStartDate.daysUntil(rangeStart) / interval).coerceAtLeast(0)
+                            RecurrenceFrequency.WEEKLY -> (baseStartDate.daysUntil(rangeStart) / (7 * interval)).coerceAtLeast(0)
+                            RecurrenceFrequency.MONTHLY -> {
+                                val diffMonths = (rangeStart.year - baseStartDate.year) * 12 +
+                                    (rangeStart.month - baseStartDate.month)
+                                (diffMonths / interval).coerceAtLeast(0)
+                            }
+                            RecurrenceFrequency.YEARLY -> ((rangeStart.year - baseStartDate.year) / interval).coerceAtLeast(0)
+                            RecurrenceFrequency.NONE -> 0
+                        }
+                        if (skips > 1) {
+                            stepIndex = skips - 1
+                        }
+                    }
+
+                    var safetyIterations = 0
+                    while (stepIndex < explicitCount && safetyIterations < 2000) {
+                        safetyIterations++
+                        val occurrenceStart = dateForStep(stepIndex)
+                        if (occurrenceStart > rangeEnd) break
+                        if (untilDate != null && occurrenceStart > untilDate) break
+                        emitOccurrence(occurrenceStart)
+                        stepIndex++
                     }
                 }
             }
@@ -163,6 +198,16 @@ object EventRecurrenceExpander {
                 .thenBy { it.startMillis }
                 .thenBy { it.event.title.lowercase() }
         )
+    }
+
+    private fun parseByDayIso(raw: String?): Set<Int> {
+        if (raw.isNullOrBlank()) return emptySet()
+        return raw.split(',')
+            .mapNotNull { token ->
+                val clean = token.trim().uppercase(Locale.US).takeLast(2)
+                BYDAY_TO_ISO[clean]
+            }
+            .toSet()
     }
 
     private fun parseRRuleParams(rrule: String): Map<String, String> {
@@ -183,6 +228,9 @@ object EventRecurrenceExpander {
         val y = digits.substring(0, 4).toIntOrNull() ?: return null
         val m = digits.substring(4, 6).toIntOrNull() ?: return null
         val d = digits.substring(6, 8).toIntOrNull() ?: return null
+        if (y !in 1900..2200 || m !in 1..12) return null
+        val maxDay = CalDate(y, m, 1).daysInMonth()
+        if (d !in 1..maxDay) return null
         return CalDate(y, m, d)
     }
 
@@ -206,7 +254,8 @@ object EventRecurrenceExpander {
                 recurrenceRule = ev.recurrenceRule,
                 pendingSyncAction = ev.pendingSyncAction,
                 source = CalendarSource.LOCAL,
-                localEventId = ev.id
+                localEventId = ev.id,
+                reminderMinutes = ev.reminderMinutes
             )
         }
         val unifiedCals = calendarLookup.map { (id, pair) ->

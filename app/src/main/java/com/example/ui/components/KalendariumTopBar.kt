@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.CalendarViewMonth
+import androidx.compose.material.icons.rounded.CalendarViewWeek
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -52,8 +53,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.domain.CalDate
 import com.example.ui.CalendarViewMode
 import com.example.ui.theme.LocalKalenderColors
@@ -65,6 +68,7 @@ fun KalendariumTopBar(
     visibleYear: Int,
     monthSplitMode: Boolean,
     onBackClick: () -> Unit,
+    onToggleWeekView: () -> Unit,
     onToggleMonthSplit: () -> Unit,
     onSearchClick: () -> Unit,
     onAddEventClick: () -> Unit,
@@ -131,12 +135,42 @@ fun KalendariumTopBar(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                contentDescription = "Zur Jahresansicht",
+                                contentDescription = stringResource(R.string.cd_to_year_view),
                                 tint = ext.accentRed,
                                 modifier = Modifier.size(26.dp)
                             )
                             Text(
                                 text = month.year.toString(),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = ext.accentRed,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                    CalendarViewMode.WEEK -> {
+                        val interaction = remember { MutableInteractionSource() }
+                        Row(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .pressScale(interaction)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(
+                                    interactionSource = interaction,
+                                    indication = ripple(),
+                                    onClick = onBackClick
+                                )
+                                .padding(horizontal = 6.dp, vertical = 10.dp)
+                                .testTag("nav_back_month_from_week"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                contentDescription = stringResource(R.string.cd_to_month_view),
+                                tint = ext.accentRed,
+                                modifier = Modifier.size(26.dp)
+                            )
+                            Text(
+                                text = month.monthNameShort(),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = ext.accentRed,
                                 fontWeight = FontWeight.Medium
@@ -161,7 +195,7 @@ fun KalendariumTopBar(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                contentDescription = "Zur Monatsansicht",
+                                contentDescription = stringResource(R.string.cd_to_month_view),
                                 tint = ext.accentRed,
                                 modifier = Modifier.size(26.dp)
                             )
@@ -176,10 +210,35 @@ fun KalendariumTopBar(
                 }
             }
 
-            // Right: Toolbar Actions (Split toggle, Search, Add)
+            // Right: Toolbar Actions (Week View toggle, Split toggle, Search, Add)
             Row(
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                AnimatedVisibility(
+                    visible = viewMode == CalendarViewMode.MONTH || viewMode == CalendarViewMode.WEEK || viewMode == CalendarViewMode.DAY,
+                    enter = fadeIn(tween(180)) + expandHorizontally(KalendariumMotion.snappySpring()),
+                    exit = fadeOut(tween(130)) + shrinkHorizontally(KalendariumMotion.snappySpring())
+                ) {
+                    IconButton(
+                        onClick = onToggleWeekView,
+                        modifier = Modifier.testTag("toggle_week_view_button")
+                    ) {
+                        Icon(
+                            imageVector = if (viewMode == CalendarViewMode.WEEK) {
+                                Icons.Rounded.CalendarViewMonth
+                            } else {
+                                Icons.Rounded.CalendarViewWeek
+                            },
+                            contentDescription = if (viewMode == CalendarViewMode.WEEK) {
+                                stringResource(R.string.cd_to_month_view)
+                            } else {
+                                stringResource(R.string.cd_to_week_view)
+                            },
+                            tint = ext.accentRed,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+                }
                 AnimatedVisibility(
                     visible = viewMode == CalendarViewMode.MONTH,
                     enter = fadeIn(tween(180)) + expandHorizontally(KalendariumMotion.snappySpring()),
@@ -203,7 +262,7 @@ fun KalendariumTopBar(
                                 } else {
                                     Icons.AutoMirrored.Rounded.ViewList
                                 },
-                                contentDescription = "Monatsdarstellung wechseln",
+                                contentDescription = stringResource(R.string.cd_toggle_month_split),
                                 tint = ext.accentRed,
                                 modifier = Modifier.size(23.dp)
                             )
@@ -216,7 +275,7 @@ fun KalendariumTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
-                        contentDescription = "Termine suchen",
+                        contentDescription = stringResource(R.string.cd_search_events),
                         tint = ext.accentRed,
                         modifier = Modifier.size(24.dp)
                     )
@@ -229,7 +288,7 @@ fun KalendariumTopBar(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
-                            contentDescription = "Hinzufügen",
+                            contentDescription = stringResource(R.string.action_add),
                             tint = ext.accentRed,
                             modifier = Modifier.size(28.dp)
                         )
@@ -242,7 +301,7 @@ fun KalendariumTopBar(
                             leadingIcon = {
                                 Icon(Icons.AutoMirrored.Rounded.EventNote, contentDescription = null, tint = ext.accentRed)
                             },
-                            text = { Text("Neuer Termin") },
+                            text = { Text(stringResource(R.string.action_add_event)) },
                             onClick = {
                                 showAddMenu = false
                                 onAddEventClick()
@@ -252,7 +311,7 @@ fun KalendariumTopBar(
                             leadingIcon = {
                                 Icon(Icons.Rounded.Cake, contentDescription = null, tint = Color(0xFFFF2D55))
                             },
-                            text = { Text("Neuer Geburtstag 🎂") },
+                            text = { Text(stringResource(R.string.action_add_birthday)) },
                             onClick = {
                                 showAddMenu = false
                                 onAddBirthdayClick()

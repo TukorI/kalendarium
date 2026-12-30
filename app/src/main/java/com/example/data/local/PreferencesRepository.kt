@@ -7,15 +7,20 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.CalDate
+import com.example.domain.HolidayRegion
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "kalender_prefs")
 
-enum class ThemePreference(val labelDe: String) {
-    DARK("Immer Dunkel"),
-    SYSTEM("System"),
-    LIGHT("Hell")
+enum class ThemePreference(val labelDe: String, val labelEn: String) {
+    DARK("Immer Dunkel", "Always Dark"),
+    SYSTEM("System", "System"),
+    LIGHT("Hell", "Light");
+
+    fun localizedLabel(): String = if (CalDate.isEnglishLocale()) labelEn else labelDe
 }
 
 data class UserPreferences(
@@ -24,7 +29,9 @@ data class UserPreferences(
     val showWeekNumbers: Boolean = true,
     val defaultDurationMinutes: Int = 60,
     val monthSplitMode: Boolean = true,
-    val hiddenSystemCalendarIds: Set<Long> = emptySet()
+    val hiddenSystemCalendarIds: Set<Long> = emptySet(),
+    val holidayRegion: HolidayRegion = HolidayRegion.NONE,
+    val calDavSyncIntervalHours: Int = 0
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -36,6 +43,8 @@ class PreferencesRepository(private val context: Context) {
         val DEFAULT_DURATION = intPreferencesKey("default_duration_minutes")
         val MONTH_SPLIT_MODE = booleanPreferencesKey("month_split_mode")
         val HIDDEN_SYS_CALS = stringSetPreferencesKey("hidden_system_calendar_ids")
+        val HOLIDAY_REGION = stringPreferencesKey("holiday_region")
+        val CALDAV_SYNC_INTERVAL_HOURS = intPreferencesKey("caldav_sync_interval_hours")
     }
 
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -46,15 +55,22 @@ class PreferencesRepository(private val context: Context) {
             ?.mapNotNull { it.toLongOrNull() }
             ?.toSet()
             ?: emptySet()
+        val holidayRegion = prefs[Keys.HOLIDAY_REGION]?.let { name ->
+            HolidayRegion.entries.firstOrNull { it.name == name }
+        } ?: HolidayRegion.NONE
         UserPreferences(
             themePreference = theme,
             firstDayMonday = prefs[Keys.FIRST_DAY_MONDAY] ?: true,
             showWeekNumbers = prefs[Keys.SHOW_WEEK_NUMBERS] ?: true,
             defaultDurationMinutes = prefs[Keys.DEFAULT_DURATION] ?: 60,
             monthSplitMode = prefs[Keys.MONTH_SPLIT_MODE] ?: true,
-            hiddenSystemCalendarIds = hiddenIds
+            hiddenSystemCalendarIds = hiddenIds,
+            holidayRegion = holidayRegion,
+            calDavSyncIntervalHours = prefs[Keys.CALDAV_SYNC_INTERVAL_HOURS] ?: 0
         )
     }
+
+    suspend fun getPreferencesOnce(): UserPreferences = preferences.first()
 
     suspend fun setThemePreference(theme: ThemePreference) {
         context.dataStore.edit { it[Keys.THEME] = theme.name }
@@ -83,5 +99,13 @@ class PreferencesRepository(private val context: Context) {
             if (visible) current.remove(key) else current.add(key)
             prefs[Keys.HIDDEN_SYS_CALS] = current
         }
+    }
+
+    suspend fun setHolidayRegion(region: HolidayRegion) {
+        context.dataStore.edit { it[Keys.HOLIDAY_REGION] = region.name }
+    }
+
+    suspend fun setCalDavSyncIntervalHours(hours: Int) {
+        context.dataStore.edit { it[Keys.CALDAV_SYNC_INTERVAL_HOURS] = hours.coerceAtLeast(0) }
     }
 }

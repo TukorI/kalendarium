@@ -34,8 +34,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.ui.theme.LocalKalenderColors
 
 @Composable
@@ -72,7 +74,7 @@ fun KalendariumBottomBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BottomBarAction(
-                    label = "Heute",
+                    label = stringResource(R.string.nav_today),
                     icon = Icons.Rounded.Today,
                     tint = todayTint,
                     onClick = {
@@ -82,14 +84,14 @@ fun KalendariumBottomBar(
                     testTag = "bottom_today_button"
                 )
                 BottomBarAction(
-                    label = "Kalender",
+                    label = stringResource(R.string.nav_calendars),
                     icon = Icons.Rounded.CalendarMonth,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = onCalendarsClick,
                     testTag = "bottom_calendars_button"
                 )
                 BottomBarAction(
-                    label = "Einstellungen",
+                    label = stringResource(R.string.nav_settings),
                     icon = Icons.Outlined.Settings,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = onSettingsClick,

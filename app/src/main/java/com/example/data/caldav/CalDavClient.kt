@@ -70,8 +70,8 @@ class CalDavClient {
         if (resolved.username.isNotEmpty() || resolved.password.isNotEmpty()) {
             throw CalDavException("Sicherheitsabbruch: Server-Verweis enthält eingebettete Zugangsdaten.")
         }
-        if (!resolved.host.equals(base.host, ignoreCase = true)) {
-            throw CalDavException("Sicherheitsabbruch: Server-Verweis zeigt auf eine fremde Domain (${resolved.host}).")
+        if (!resolved.host.equals(base.host, ignoreCase = true) || resolved.port != base.port) {
+            throw CalDavException("Sicherheitsabbruch: Server-Verweis zeigt auf ein fremdes Ziel (${resolved.host}:${resolved.port}).")
         }
         if (base.isHttps && !resolved.isHttps) {
             throw CalDavException("Sicherheitsabbruch: Herabstufung von HTTPS auf unverschlüsseltes HTTP blockiert.")
