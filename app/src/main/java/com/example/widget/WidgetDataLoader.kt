@@ -56,6 +56,7 @@ object WidgetDataLoader {
                     pendingSyncAction = ev.pendingSyncAction,
                     source = roomCalLookup["room_${ev.calendarId}"]?.source ?: CalendarSource.LOCAL,
                     localEventId = ev.id,
+                    isReadOnly = roomCalLookup["room_${ev.calendarId}"]?.isReadOnly ?: false,
                     reminderMinutes = ev.reminderMinutes
                 )
             }

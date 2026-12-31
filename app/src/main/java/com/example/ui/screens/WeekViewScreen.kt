@@ -570,9 +570,11 @@ fun WeekViewScreen(
                                         val color = Color(occ.calendarColorHex)
                                         val interaction = remember { MutableInteractionSource() }
 
+                                        val dayStartMillis = day.toEpochMillis(0, 0)
                                         val isSingleDayEvent = CalDate.fromEpochMillis(occ.event.startMillis) ==
                                             CalDate.fromEpochMillis((occ.event.endMillis - 1L).coerceAtLeast(occ.event.startMillis))
-                                        val canDrag = !occ.event.isReadOnly && isSingleDayEvent
+                                        val startsOnThisDay = occ.startMillis >= dayStartMillis
+                                        val canDrag = !occ.event.isReadOnly && isSingleDayEvent && startsOnThisDay
                                         val allowDayShift = !occ.event.recurrenceRule.contains("BYDAY=", ignoreCase = true)
                                         val isBeingDragged = activeDrag?.let {
                                             it.occurrence.event.id == occ.event.id &&

@@ -70,8 +70,9 @@ object EventRecurrenceExpander {
             } else {
                 val params = parseRRuleParams(event.recurrenceRule)
                 val interval = (params["INTERVAL"]?.toIntOrNull() ?: 1).coerceAtLeast(1)
-                val hasExplicitCount = params.containsKey("COUNT")
-                val explicitCount = params["COUNT"]?.toIntOrNull() ?: Int.MAX_VALUE
+                val parsedCount = params["COUNT"]?.toIntOrNull()
+                val hasExplicitCount = parsedCount != null
+                val explicitCount = parsedCount?.coerceAtLeast(0) ?: Int.MAX_VALUE
                 val untilDate = params["UNTIL"]?.let { parseRRuleUntilDate(it) }
                 val byDayIsoSet = parseByDayIso(params["BYDAY"])
 
@@ -141,7 +142,10 @@ object EventRecurrenceExpander {
                     }
                     var emittedTotal = 0
                     var safetyWeeks = 0
-                    outer@ while (emittedTotal < explicitCount && safetyWeeks < 2000) {
+                    val maxWeeks = if (hasExplicitCount) {
+                        maxOf(2000, (explicitCount / sortedDays.size.coerceAtLeast(1)) + 100).coerceAtMost(20_000)
+                    } else 2000
+                    outer@ while (emittedTotal < explicitCount && safetyWeeks < maxWeeks) {
                         safetyWeeks++
                         val weekMonday = baseWeekMonday.plusDays(weekIndex * 7 * interval)
                         if (weekMonday > rangeEnd) break
@@ -189,7 +193,10 @@ object EventRecurrenceExpander {
                         }
                         val lookbackSteps = when (freq) {
                             RecurrenceFrequency.DAILY -> maxOf(1, (spanDays + interval - 1) / interval + 1)
-                            else -> 1
+                            RecurrenceFrequency.WEEKLY -> maxOf(1, (spanDays + (7 * interval) - 1) / (7 * interval) + 1)
+                            RecurrenceFrequency.MONTHLY -> maxOf(1, (spanDays + (28 * interval) - 1) / (28 * interval) + 1)
+                            RecurrenceFrequency.YEARLY -> maxOf(1, (spanDays + (365 * interval) - 1) / (365 * interval) + 1)
+                            RecurrenceFrequency.NONE -> 1
                         }
                         if (skips > lookbackSteps) {
                             stepIndex = skips - lookbackSteps
@@ -197,7 +204,8 @@ object EventRecurrenceExpander {
                     }
 
                     var safetyIterations = 0
-                    while (stepIndex < explicitCount && safetyIterations < 2000) {
+                    val maxIterations = if (hasExplicitCount) maxOf(2000, explicitCount + 100).coerceAtMost(20_000) else 2000
+                    while (stepIndex < explicitCount && safetyIterations < maxIterations) {
                         safetyIterations++
                         val occurrenceStart = dateForStep(stepIndex)
                         if (occurrenceStart > rangeEnd) break

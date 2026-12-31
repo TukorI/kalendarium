@@ -154,10 +154,12 @@ class SystemCalendarDataSource(private val context: Context) {
                 CalendarContract.Events.DURATION,
                 CalendarContract.Events.ALL_DAY,
                 CalendarContract.Events.RRULE,
+                CalendarContract.Events.EXDATE,
                 CalendarContract.Events.UID_2445
             )
             val reminderByEventId = loadReminderMinutesMap()
             val selection = "${CalendarContract.Events.DELETED} != 1 AND " +
+                "${CalendarContract.Events.ORIGINAL_ID} IS NULL AND " +
                 "(${CalendarContract.Events.STATUS} IS NULL OR ${CalendarContract.Events.STATUS} != ${CalendarContract.Events.STATUS_CANCELED})"
 
             runCatching {
@@ -178,14 +180,15 @@ class SystemCalendarDataSource(private val context: Context) {
                     val durIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.DURATION)
                     val allDayIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.ALL_DAY)
                     val rruleIdx = cursor.getColumnIndexOrThrow(CalendarContract.Events.RRULE)
+                    val exDateIdx = cursor.getColumnIndex(CalendarContract.Events.EXDATE)
                     val uidIdx = cursor.getColumnIndex(CalendarContract.Events.UID_2445)
 
                     while (cursor.moveToNext()) {
                         val sysCalId = cursor.getLong(calIdIdx)
                         val cal = visibleCalMap[sysCalId] ?: continue
                         val sysEventId = cursor.getLong(idIdx)
+                        if (cursor.isNull(startIdx)) continue
                         val rawStart = cursor.getLong(startIdx)
-                        if (rawStart <= 0L) continue
 
                         val isAllDay = cursor.getInt(allDayIdx) == 1
                         val rawEnd = if (!cursor.isNull(endIdx)) cursor.getLong(endIdx) else 0L
@@ -199,6 +202,8 @@ class SystemCalendarDataSource(private val context: Context) {
                         )
 
                         val rrule = cursor.getString(rruleIdx).orEmpty().trim()
+                        val rawExDate = if (exDateIdx >= 0) cursor.getString(exDateIdx).orEmpty() else ""
+                        val normalizedExDates = parseSystemExDatesToIso(rawExDate)
                         val uid = if (uidIdx >= 0) cursor.getString(uidIdx).orEmpty() else ""
 
                         val untitled = if (CalDate.isEnglishLocale()) "Untitled" else "Ohne Titel"
@@ -214,6 +219,7 @@ class SystemCalendarDataSource(private val context: Context) {
                                 endMillis = endMillis,
                                 isAllDay = isAllDay,
                                 recurrenceRule = rrule,
+                                exDates = normalizedExDates,
                                 pendingSyncAction = SyncAction.SYNCED,
                                 source = CalendarSource.SYSTEM_DAVX5,
                                 systemEventId = sysEventId,
@@ -402,7 +408,10 @@ class SystemCalendarDataSource(private val context: Context) {
         endMillis: Long,
         isAllDay: Boolean,
         recurrenceRule: String,
-        reminderMinutes: Int? = null
+        reminderMinutes: Int? = null,
+        exDates: String? = null,
+        previousReminderMinutes: Int? = null,
+        hasPreviousReminderSnapshot: Boolean = false
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val en = CalDate.isEnglishLocale()
@@ -450,9 +459,18 @@ class SystemCalendarDataSource(private val context: Context) {
                         put(CalendarContract.Events.DURATION, "PT${mins}M")
                         putNull(CalendarContract.Events.DTEND)
                     }
+                    if (exDates != null) {
+                        val formattedExDates = formatSystemExDates(exDates, startMillis, isAllDay)
+                        if (formattedExDates.isNotEmpty()) {
+                            put(CalendarContract.Events.EXDATE, formattedExDates)
+                        } else {
+                            putNull(CalendarContract.Events.EXDATE)
+                        }
+                    }
                 } else {
                     putNull(CalendarContract.Events.RRULE)
                     putNull(CalendarContract.Events.DURATION)
+                    putNull(CalendarContract.Events.EXDATE)
                 }
             }
             val savedEventId = if (existingSystemEventId == null) {
@@ -474,20 +492,26 @@ class SystemCalendarDataSource(private val context: Context) {
                 existingSystemEventId
             }
 
-            // Sync CalendarContract.Reminders for this system event
-            runCatching {
-                context.contentResolver.delete(
-                    CalendarContract.Reminders.CONTENT_URI,
-                    "${CalendarContract.Reminders.EVENT_ID} = ?",
-                    arrayOf(savedEventId.toString())
-                )
-                if (reminderMinutes != null && reminderMinutes >= 0) {
-                    val remValues = ContentValues().apply {
-                        put(CalendarContract.Reminders.EVENT_ID, savedEventId)
-                        put(CalendarContract.Reminders.MINUTES, reminderMinutes)
-                        put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
+            // Only rewrite CalendarContract.Reminders if creating a new event or the reminder actually changed,
+            // so multiple reminders or METHOD_EMAIL alarms from DAVx5/Nextcloud are never silently wiped.
+            val reminderChanged = existingSystemEventId == null ||
+                !hasPreviousReminderSnapshot ||
+                reminderMinutes != previousReminderMinutes
+            if (reminderChanged) {
+                runCatching {
+                    context.contentResolver.delete(
+                        CalendarContract.Reminders.CONTENT_URI,
+                        "${CalendarContract.Reminders.EVENT_ID} = ?",
+                        arrayOf(savedEventId.toString())
+                    )
+                    if (reminderMinutes != null && reminderMinutes >= 0) {
+                        val remValues = ContentValues().apply {
+                            put(CalendarContract.Reminders.EVENT_ID, savedEventId)
+                            put(CalendarContract.Reminders.MINUTES, reminderMinutes)
+                            put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
+                        }
+                        context.contentResolver.insert(CalendarContract.Reminders.CONTENT_URI, remValues)
                     }
-                    context.contentResolver.insert(CalendarContract.Reminders.CONTENT_URI, remValues)
                 }
             }
             Unit
@@ -615,5 +639,68 @@ class SystemCalendarDataSource(private val context: Context) {
         Regex("(\\d+)M").find(upper)?.groupValues?.get(1)?.toLongOrNull()?.let { total += it * 60_000L }
         Regex("(\\d+)S").find(upper)?.groupValues?.get(1)?.toLongOrNull()?.let { total += it * 1_000L }
         return if (total > 0L) total else 3_600_000L
+    }
+
+    private fun formatSystemExDates(exDatesIso: String, startMillis: Long, isAllDay: Boolean): String {
+        val dates = exDatesIso.split(',')
+            .mapNotNull { token ->
+                val parts = token.trim().split('-')
+                if (parts.size != 3) return@mapNotNull null
+                val y = parts[0].toIntOrNull() ?: return@mapNotNull null
+                val m = parts[1].toIntOrNull() ?: return@mapNotNull null
+                val d = parts[2].toIntOrNull() ?: return@mapNotNull null
+                if (m !in 1..12) return@mapNotNull null
+                val maxD = CalDate(y, m, 1).daysInMonth()
+                if (d !in 1..maxD) null else CalDate(y, m, d)
+            }
+            .distinct()
+            .sorted()
+        if (dates.isEmpty()) return ""
+        val fmt = java.text.SimpleDateFormat(
+            if (isAllDay) "yyyyMMdd" else "yyyyMMdd'T'HHmmss'Z'",
+            java.util.Locale.US
+        ).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val wallTime = com.example.domain.CalTime.fromEpochMillis(startMillis)
+        return dates.joinToString(",") { d ->
+            val ms = if (isAllDay) {
+                d.toEpochMillis(0, 0, TimeZone.getTimeZone("UTC"))
+            } else {
+                d.toEpochMillis(wallTime.hour, wallTime.minute)
+            }
+            fmt.format(java.util.Date(ms))
+        }
+    }
+
+    private fun parseSystemExDatesToIso(raw: String): String {
+        if (raw.isBlank()) return ""
+        val out = linkedSetOf<String>()
+        for (line in raw.split('\n', ';')) {
+            val payload = line.substringAfter(':', line).trim()
+            for (token in payload.split(',')) {
+                val clean = token.trim()
+                if (clean.length < 8) continue
+                val y = clean.substring(0, 4).toIntOrNull() ?: continue
+                val m = clean.substring(4, 6).toIntOrNull() ?: continue
+                val d = clean.substring(6, 8).toIntOrNull() ?: continue
+                if (m !in 1..12) continue
+                val maxD = CalDate(y, m, 1).daysInMonth()
+                if (d !in 1..maxD) continue
+                if (clean.contains('T', ignoreCase = true) && clean.endsWith("Z", ignoreCase = true) && clean.length >= 16) {
+                    val hh = clean.substring(9, 11).toIntOrNull() ?: 0
+                    val mm = clean.substring(11, 13).toIntOrNull() ?: 0
+                    val ss = clean.substring(13, 15).toIntOrNull() ?: 0
+                    val utcCal = java.util.GregorianCalendar(TimeZone.getTimeZone("UTC")).apply {
+                        set(y, m - 1, d, hh, mm, ss)
+                        set(java.util.Calendar.MILLISECOND, 0)
+                    }
+                    out.add(CalDate.fromEpochMillis(utcCal.timeInMillis).toIsoString())
+                } else {
+                    out.add(CalDate(y, m, d).toIsoString())
+                }
+            }
+        }
+        return out.sorted().joinToString(",")
     }
 }

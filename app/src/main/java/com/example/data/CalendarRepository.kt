@@ -93,7 +93,8 @@ class CalendarRepository(
                         isAllDay = ev.isAllDay,
                         recurrenceRule = ev.recurrenceRule,
                         exDates = ev.exDates,
-                        reminderMinutes = ev.reminderMinutes
+                        reminderMinutes = ev.reminderMinutes,
+                        updatedAt = ev.updatedAt
                     )
                 }
             BackupCalendar(
@@ -136,6 +137,10 @@ class CalendarRepository(
             for (bEv in bCal.events) {
                 val existingEv = dao.getEventByUid(targetCalId, bEv.uid)
                 if (existingEv != null) {
+                    // Never overwrite a newer local event with an older backup snapshot
+                    if (bEv.updatedAt > 0L && existingEv.updatedAt > bEv.updatedAt) {
+                        continue
+                    }
                     dao.updateEvent(
                         existingEv.copy(
                             title = bEv.title,
@@ -148,7 +153,7 @@ class CalendarRepository(
                             exDates = bEv.exDates,
                             reminderMinutes = bEv.reminderMinutes,
                             pendingSyncAction = SyncAction.SYNCED,
-                            updatedAt = System.currentTimeMillis()
+                            updatedAt = if (bEv.updatedAt > 0L) bEv.updatedAt else System.currentTimeMillis()
                         )
                     )
                 } else {
@@ -166,7 +171,7 @@ class CalendarRepository(
                             exDates = bEv.exDates,
                             reminderMinutes = bEv.reminderMinutes,
                             pendingSyncAction = SyncAction.SYNCED,
-                            updatedAt = System.currentTimeMillis()
+                            updatedAt = if (bEv.updatedAt > 0L) bEv.updatedAt else System.currentTimeMillis()
                         )
                     )
                 }
@@ -183,6 +188,8 @@ class CalendarRepository(
     suspend fun getAllCalendarsOnce(): List<CalendarEntity> = dao.getAllCalendars()
 
     suspend fun getVisibleEventsOnce(): List<EventEntity> = dao.getVisibleEventsOnce()
+
+    suspend fun getAllEventsWithReminders(): List<EventEntity> = dao.getAllEventsWithReminders()
 
     suspend fun getVisibleEventsWithReminders(): List<EventEntity> = dao.getVisibleEventsWithReminders()
 
@@ -566,6 +573,7 @@ class CalendarRepository(
 
             val accountCalendars = dao.getCalendarsByAccount(account.id)
             var syncedCount = 0
+            var firstConflictError: String? = null
 
             for (calendar in accountCalendars) {
                 val calUrl = calendar.calDavUrl ?: continue
@@ -575,13 +583,20 @@ class CalendarRepository(
                     when (local.pendingSyncAction) {
                         SyncAction.DELETE -> {
                             if (!local.calDavHref.isNullOrBlank()) {
-                                calDavClient.deleteEvent(
-                                    targetEventUrl = local.calDavHref,
-                                    etag = local.etag,
-                                    username = account.username,
-                                    password = password,
-                                    allowInsecureHttp = account.allowInsecureHttp
-                                )
+                                try {
+                                    calDavClient.deleteEvent(
+                                        targetEventUrl = local.calDavHref,
+                                        etag = local.etag,
+                                        username = account.username,
+                                        password = password,
+                                        allowInsecureHttp = account.allowInsecureHttp
+                                    )
+                                } catch (e: com.example.data.caldav.CalDavException) {
+                                    if (e.httpCode == 412) {
+                                        firstConflictError = firstConflictError ?: e.localizedMessage
+                                        continue
+                                    } else throw e
+                                }
                             }
                             dao.deleteEventById(local.id)
                         }
@@ -589,21 +604,28 @@ class CalendarRepository(
                             val targetHref = local.calDavHref
                                 ?: "${calUrl.trimEnd('/')}/${sanitizeUidForHref(local.uid)}.ics"
                             val ics = ICalendarCodec.serializeEvent(local)
-                            val (href, newEtag) = calDavClient.putEvent(
-                                targetEventUrl = targetHref,
-                                icsPayload = ics,
-                                etag = if (local.pendingSyncAction == SyncAction.UPDATE) local.etag else null,
-                                username = account.username,
-                                password = password,
-                                allowInsecureHttp = account.allowInsecureHttp
-                            )
-                            dao.updateEvent(
-                                local.copy(
-                                    calDavHref = href,
-                                    etag = newEtag ?: local.etag,
-                                    pendingSyncAction = SyncAction.SYNCED
+                            try {
+                                val (href, newEtag) = calDavClient.putEvent(
+                                    targetEventUrl = targetHref,
+                                    icsPayload = ics,
+                                    etag = if (local.pendingSyncAction == SyncAction.UPDATE) local.etag else null,
+                                    username = account.username,
+                                    password = password,
+                                    allowInsecureHttp = account.allowInsecureHttp
                                 )
-                            )
+                                dao.updateEvent(
+                                    local.copy(
+                                        calDavHref = href,
+                                        etag = newEtag ?: local.etag,
+                                        pendingSyncAction = SyncAction.SYNCED
+                                    )
+                                )
+                            } catch (e: com.example.data.caldav.CalDavException) {
+                                if (e.httpCode == 412) {
+                                    firstConflictError = firstConflictError ?: e.localizedMessage
+                                    continue
+                                } else throw e
+                            }
                         }
                     }
                 }
@@ -618,7 +640,10 @@ class CalendarRepository(
                 for (remote in remoteEvents) {
                     remoteHrefs.add(remote.href)
                     val parsedList = ICalendarCodec.parseVEvents(remote.calendarData)
-                    val parsed = parsedList.firstOrNull() ?: continue
+                    // Always prefer master VEVENT over RECURRENCE-ID exception overrides
+                    val parsed = parsedList.firstOrNull { it.recurrenceId.isBlank() }
+                        ?: parsedList.firstOrNull()
+                        ?: continue
                     val existing = dao.getEventByHref(calendar.id, remote.href)
                         ?: dao.getEventByUid(calendar.id, parsed.uid)
 
@@ -677,7 +702,7 @@ class CalendarRepository(
             dao.updateAccount(
                 account.copy(
                     lastSyncedAt = System.currentTimeMillis(),
-                    lastError = null
+                    lastError = firstConflictError
                 )
             )
             syncedCount

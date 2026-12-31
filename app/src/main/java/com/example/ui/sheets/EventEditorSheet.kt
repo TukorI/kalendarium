@@ -152,14 +152,16 @@ fun EventEditorSheet(
     var location by remember(templateEvent, suggestedDraft) {
         mutableStateOf(templateEvent?.location ?: suggestedDraft?.location ?: "")
     }
+    val initialRawDesc = templateEvent?.description ?: suggestedDraft?.description ?: ""
+    val initialLocation = templateEvent?.location ?: suggestedDraft?.location ?: ""
+    val initialIsAllDay = templateEvent?.isAllDay ?: suggestedDraft?.isAllDay ?: false
     var description by remember(templateEvent, suggestedDraft) {
-        val rawDesc = templateEvent?.description ?: suggestedDraft?.description ?: ""
         mutableStateOf(
-            if (isInitiallyBirthday) rawDesc.replace(BIRTH_YEAR_LINE_REGEX, "").trim() else rawDesc
+            if (isInitiallyBirthday) initialRawDesc.replace(BIRTH_YEAR_LINE_REGEX, "").trim() else initialRawDesc
         )
     }
     var isAllDay by remember(templateEvent, suggestedDraft, isBirthdayMode) {
-        mutableStateOf(if (isInitiallyBirthday) true else (templateEvent?.isAllDay ?: suggestedDraft?.isAllDay ?: false))
+        mutableStateOf(if (isInitiallyBirthday) true else initialIsAllDay)
     }
     var startDate by remember(templateEvent, suggestedDraft) { mutableStateOf(defaultStartDate) }
     var startTime by remember(templateEvent, suggestedDraft) { mutableStateOf(defaultStartTime) }
@@ -277,16 +279,19 @@ fun EventEditorSheet(
                             val candidate = endDate.toEpochMillis(endTime.hour, endTime.minute)
                             if (candidate <= sMillis) sMillis + defaultDurationMinutes * 60_000L else candidate
                         }
+                        val preserveCustom = recurrencePreset == initialSpec.preset
                         val currentSpec = RRuleSpec(
                             preset = recurrencePreset,
                             endType = recurrenceEndType,
                             untilDate = recurrenceUntilDate,
-                            count = recurrenceCount
+                            count = recurrenceCount,
+                            customInterval = if (preserveCustom) initialSpec.customInterval else null,
+                            customByDay = if (preserveCustom) initialSpec.customByDay else null
                         )
                         val rrule = when {
                             recurrencePreset == RecurrencePreset.NONE -> ""
                             currentSpec == initialSpec && originalRRule.isNotBlank() -> originalRRule.trim()
-                            else -> currentSpec.toRRuleString()
+                            else -> currentSpec.toRRuleString(isAllDay = isAllDay)
                         }
                         val cleanTitle = title.trim()
                         val finalTitle = if (isBirthday) {
@@ -301,7 +306,10 @@ fun EventEditorSheet(
                         }
                         val validYear = birthYearStr.trim().toIntOrNull()?.takeIf { it in 1900..2100 }
                         val cleanNotes = description.trim()
-                        val finalDescription = if (isBirthday && validYear != null) {
+                        val alreadyHasSameBirthYear = validYear != null &&
+                            Regex("""(?:Geburtsjahr|geboren|born|geb\.)\s*[:.]?\s*$validYear\b""", RegexOption.IGNORE_CASE)
+                                .containsMatchIn(cleanNotes)
+                        val finalDescription = if (isBirthday && validYear != null && !alreadyHasSameBirthYear) {
                             if (cleanNotes.isNotEmpty()) "Geburtsjahr: $validYear\n$cleanNotes"
                             else "Geburtsjahr: $validYear"
                         } else {
@@ -414,9 +422,17 @@ fun EventEditorSheet(
                             TextButton(
                                 onClick = {
                                     isBirthday = false
+                                    val strippedInitialDesc = initialRawDesc.replace(BIRTH_YEAR_LINE_REGEX, "").trim()
+                                    if (description.trim() == strippedInitialDesc && initialRawDesc.isNotBlank()) {
+                                        description = initialRawDesc
+                                    }
+                                    if (location.isBlank() && initialLocation.isNotBlank()) {
+                                        location = initialLocation
+                                    }
+                                    isAllDay = initialIsAllDay
                                     if (existingEvent == null && duplicateSource == null) {
-                                        isAllDay = false
-                                        recurrencePreset = RecurrencePreset.NONE
+                                        recurrencePreset = initialSpec.preset.takeIf { it != RecurrencePreset.YEARLY || !isInitiallyBirthday }
+                                            ?: RecurrencePreset.NONE
                                     }
                                 },
                                 modifier = Modifier.testTag("editor_birthday_opt_out")

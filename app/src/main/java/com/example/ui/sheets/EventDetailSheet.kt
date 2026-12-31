@@ -3,6 +3,7 @@ package com.example.ui.sheets
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -79,6 +80,13 @@ import com.example.ui.theme.LocalKalenderColors
 
 private val URL_REGEX = Regex("""https?://[^\s<>()]+""", RegexOption.IGNORE_CASE)
 private val PHONE_REGEX = Regex("""(?<![\dA-Za-z])(\+?\d[\d\s\-/()]{6,}\d)(?![\dA-Za-z])""")
+private val ISO_DATE_REGEX = Regex("""^\d{4}[-/]\d{2}[-/]\d{2}$""")
+
+internal fun isLikelyPhoneNumber(candidate: String): Boolean {
+    val trimmed = candidate.trim()
+    if (ISO_DATE_REGEX.matches(trimmed)) return false
+    return trimmed.count { it.isDigit() } in 7..16
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -125,7 +133,7 @@ fun EventDetailSheet(
     val detectedPhones = remember(event.description) {
         PHONE_REGEX.findAll(event.description)
             .map { it.groupValues[1].trim() }
-            .filter { candidate -> candidate.count { it.isDigit() } in 7..16 }
+            .filter(::isLikelyPhoneNumber)
             .distinct()
             .take(3)
             .toList()
@@ -315,7 +323,11 @@ fun EventDetailSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(stringResource(R.string.detail_calendar), style = MaterialTheme.typography.bodyLarge)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f, fill = false)
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .size(10.dp)
@@ -325,7 +337,9 @@ fun EventDetailSheet(
                             Text(
                                 text = calendar?.name ?: occurrence?.calendarName ?: if (en) "Local" else "Lokal",
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -670,6 +684,9 @@ private fun openLocationInExternalApp(context: Context, location: String) {
         val geoUri = Uri.parse("geo:0,0?q=${Uri.encode(trimmed)}")
         val intent = Intent(Intent.ACTION_VIEW, geoUri)
         context.startActivity(intent)
+    }.onFailure {
+        val msg = if (CalDate.isEnglishLocale()) "No maps app available" else "Keine Karten-App gefunden"
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -677,6 +694,9 @@ private fun openUrlSafe(context: Context, url: String) {
     runCatching {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
         context.startActivity(intent)
+    }.onFailure {
+        val msg = if (CalDate.isEnglishLocale()) "No app available to open link" else "Keine App für diesen Link gefunden"
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -685,5 +705,8 @@ private fun dialPhoneSafe(context: Context, phone: String) {
         val clean = phone.filter { it.isDigit() || it == '+' }
         val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$clean"))
         context.startActivity(intent)
+    }.onFailure {
+        val msg = if (CalDate.isEnglishLocale()) "No phone app available" else "Keine Telefon-App gefunden"
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 }

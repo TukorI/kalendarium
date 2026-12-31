@@ -129,7 +129,7 @@ fun layoutDayTimedOccurrences(
         val e = occ.endMillis.coerceAtMost(dayEndMillis)
         if (e <= dayStartMillis || s >= dayEndMillis) return@mapNotNull null
         val startMin = ((s - dayStartMillis) / 60_000L).toInt().coerceIn(0, 24 * 60 - 1)
-        val rawEndMin = ((e - dayStartMillis) / 60_000L).toInt().coerceIn(startMin + 15, 24 * 60)
+        val rawEndMin = ((e - dayStartMillis) / 60_000L).toInt().coerceIn(minOf(startMin + 15, 24 * 60), 24 * 60)
         Clamped(occ, startMin, rawEndMin)
     }.sortedWith(compareBy<Clamped> { it.startMin }.thenByDescending { it.endMin })
 
@@ -557,9 +557,11 @@ fun DayTimelineScreen(
                             val blockHeight = ((block.durationMinutes / 60f) * HOUR_HEIGHT).coerceAtLeast(28.dp)
                             val color = Color(occ.calendarColorHex)
                             val interaction = remember { MutableInteractionSource() }
+                            val dayStartMillis = occ.occurrenceDate.toEpochMillis(0, 0)
                             val isSingleDayEvent = CalDate.fromEpochMillis(occ.event.startMillis) ==
                                 CalDate.fromEpochMillis((occ.event.endMillis - 1L).coerceAtLeast(occ.event.startMillis))
-                            val canDrag = !occ.event.isReadOnly && isSingleDayEvent
+                            val startsOnThisDay = occ.startMillis >= dayStartMillis
+                            val canDrag = !occ.event.isReadOnly && isSingleDayEvent && startsOnThisDay
 
                             var isDragging by remember { mutableStateOf(false) }
                             var rawDragPx by remember { mutableFloatStateOf(0f) }

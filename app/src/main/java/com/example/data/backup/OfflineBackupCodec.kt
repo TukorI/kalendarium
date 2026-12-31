@@ -63,7 +63,8 @@ data class BackupEvent(
     val isAllDay: Boolean,
     val recurrenceRule: String,
     val exDates: String,
-    val reminderMinutes: Int?
+    val reminderMinutes: Int?,
+    val updatedAt: Long = 0L
 )
 
 data class BackupCalendar(
@@ -130,7 +131,8 @@ object OfflineBackupCodec {
                 sb.append("          \"isAllDay\": ").append(ev.isAllDay).append(",\n")
                 sb.append("          \"recurrenceRule\": ").append(jsonString(ev.recurrenceRule)).append(",\n")
                 sb.append("          \"exDates\": ").append(jsonString(ev.exDates)).append(",\n")
-                sb.append("          \"reminderMinutes\": ").append(ev.reminderMinutes?.toString() ?: "null").append("\n")
+                sb.append("          \"reminderMinutes\": ").append(ev.reminderMinutes?.toString() ?: "null").append(",\n")
+                sb.append("          \"updatedAt\": ").append(ev.updatedAt).append("\n")
                 sb.append("        }")
                 if (evIdx < cal.events.lastIndex) sb.append(",")
                 sb.append("\n")
@@ -219,7 +221,8 @@ object OfflineBackupCodec {
                     isAllDay = evObj.boolOrNull("isAllDay") ?: false,
                     recurrenceRule = evObj.stringOrNull("recurrenceRule").orEmpty().trim(),
                     exDates = evObj.stringOrNull("exDates").orEmpty().trim(),
-                    reminderMinutes = evObj.intOrNull("reminderMinutes")?.takeIf { it >= 0 }
+                    reminderMinutes = evObj.intOrNull("reminderMinutes")?.takeIf { it >= 0 },
+                    updatedAt = evObj.longOrNull("updatedAt")?.takeIf { it > 0L } ?: 0L
                 )
             }
             BackupCalendar(

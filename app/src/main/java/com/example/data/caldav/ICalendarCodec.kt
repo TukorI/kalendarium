@@ -22,7 +22,8 @@ data class ParsedVEvent(
     val isAllDay: Boolean,
     val recurrenceRule: String,
     val exDates: String = "",
-    val reminderMinutes: Int? = null
+    val reminderMinutes: Int? = null,
+    val recurrenceId: String = ""
 )
 
 /**
@@ -75,10 +76,14 @@ object ICalendarCodec {
                 inEvent && inValarm && subComponentDepth == 1 -> {
                     val colonIndex = trimmed.indexOf(':')
                     if (colonIndex > 0) {
-                        val baseKey = trimmed.substring(0, colonIndex).substringBefore(';').trim().uppercase(Locale.US)
+                        val fullKey = trimmed.substring(0, colonIndex).trim()
+                        val baseKey = fullKey.substringBefore(';').trim().uppercase(Locale.US)
                         if (baseKey == "TRIGGER" && parsedReminderMinutes == null) {
-                            parseAlarmTriggerMinutes(trimmed.substring(colonIndex + 1).trim())?.let {
-                                parsedReminderMinutes = it
+                            val related = extractParam(fullKey, "RELATED")
+                            if (!related.equals("END", ignoreCase = true)) {
+                                parseAlarmTriggerMinutes(trimmed.substring(colonIndex + 1).trim())?.let {
+                                    parsedReminderMinutes = it
+                                }
                             }
                         }
                     }
@@ -190,12 +195,16 @@ object ICalendarCodec {
         if (upper == "PT0S" || upper == "PT0M" || upper == "-PT0S" || upper == "-PT0M") return 0
         // Positive TRIGGER durations mean AFTER event start per RFC 5545; Kalendarium only models pre-event/at-time alerts
         if (!upper.startsWith("-P")) return null
+        val tIndex = upper.indexOf('T')
+        val datePart = if (tIndex >= 0) upper.substring(0, tIndex) else upper
+        val timePart = if (tIndex >= 0) upper.substring(tIndex + 1) else ""
         var totalMins = 0
-        Regex("(\\d+)W").find(upper)?.groupValues?.get(1)?.toIntOrNull()?.let { totalMins += it * 7 * 1440 }
-        Regex("(\\d+)D").find(upper)?.groupValues?.get(1)?.toIntOrNull()?.let { totalMins += it * 1440 }
-        Regex("(\\d+)H").find(upper)?.groupValues?.get(1)?.toIntOrNull()?.let { totalMins += it * 60 }
-        Regex("(\\d+)M").find(upper)?.groupValues?.get(1)?.toIntOrNull()?.let { totalMins += it }
-        Regex("(\\d+)S").find(upper)?.groupValues?.get(1)?.toIntOrNull()?.let { secs ->
+        Regex("(\\d+)W").find(datePart)?.groupValues?.get(1)?.toIntOrNull()?.let { totalMins += it * 7 * 1440 }
+        Regex("(\\d+)M").find(datePart)?.groupValues?.get(1)?.toIntOrNull()?.let { totalMins += it * 30 * 1440 }
+        Regex("(\\d+)D").find(datePart)?.groupValues?.get(1)?.toIntOrNull()?.let { totalMins += it * 1440 }
+        Regex("(\\d+)H").find(timePart)?.groupValues?.get(1)?.toIntOrNull()?.let { totalMins += it * 60 }
+        Regex("(\\d+)M").find(timePart)?.groupValues?.get(1)?.toIntOrNull()?.let { totalMins += it }
+        Regex("(\\d+)S").find(timePart)?.groupValues?.get(1)?.toIntOrNull()?.let { secs ->
             if (secs >= 30 && totalMins == 0) totalMins += 1
         }
         return totalMins.coerceAtLeast(0)
@@ -211,6 +220,7 @@ object ICalendarCodec {
         var startPair: Pair<String, String>? = null
         var endPair: Pair<String, String>? = null
         var status = ""
+        var recurrenceId = ""
         val exDatePairs = mutableListOf<Pair<String, String>>()
 
         for ((rawKey, rawVal) in props) {
@@ -221,6 +231,7 @@ object ICalendarCodec {
                 "LOCATION" -> location = unescapeText(rawVal)
                 "DESCRIPTION" -> description = unescapeText(rawVal)
                 "RRULE" -> rrule = rawVal.trim()
+                "RECURRENCE-ID" -> recurrenceId = rawVal.trim()
                 "EXDATE" -> exDatePairs.add(rawKey to rawVal.trim())
                 "DURATION" -> durationStr = rawVal.trim()
                 "DTSTART" -> startPair = rawKey to rawVal.trim()
@@ -286,7 +297,8 @@ object ICalendarCodec {
             isAllDay = isAllDay,
             recurrenceRule = normalizedRule,
             exDates = parsedExDates.sorted().joinToString(","),
-            reminderMinutes = reminderMinutes
+            reminderMinutes = reminderMinutes,
+            recurrenceId = recurrenceId
         )
     }
 
@@ -309,12 +321,16 @@ object ICalendarCodec {
 
     private fun parseDurationMillis(duration: String): Long {
         val upper = duration.uppercase(Locale.US)
+        val tIndex = upper.indexOf('T')
+        val datePart = if (tIndex >= 0) upper.substring(0, tIndex) else upper
+        val timePart = if (tIndex >= 0) upper.substring(tIndex + 1) else ""
         var total = 0L
-        Regex("(\\d+)W").find(upper)?.groupValues?.get(1)?.toLongOrNull()?.let { total += it * 7 * 86_400_000L }
-        Regex("(\\d+)D").find(upper)?.groupValues?.get(1)?.toLongOrNull()?.let { total += it * 86_400_000L }
-        Regex("(\\d+)H").find(upper)?.groupValues?.get(1)?.toLongOrNull()?.let { total += it * 3_600_000L }
-        Regex("(\\d+)M").find(upper)?.groupValues?.get(1)?.toLongOrNull()?.let { total += it * 60_000L }
-        Regex("(\\d+)S").find(upper)?.groupValues?.get(1)?.toLongOrNull()?.let { total += it * 1_000L }
+        Regex("(\\d+)W").find(datePart)?.groupValues?.get(1)?.toLongOrNull()?.let { total += it * 7 * 86_400_000L }
+        Regex("(\\d+)M").find(datePart)?.groupValues?.get(1)?.toLongOrNull()?.let { total += it * 30 * 86_400_000L }
+        Regex("(\\d+)D").find(datePart)?.groupValues?.get(1)?.toLongOrNull()?.let { total += it * 86_400_000L }
+        Regex("(\\d+)H").find(timePart)?.groupValues?.get(1)?.toLongOrNull()?.let { total += it * 3_600_000L }
+        Regex("(\\d+)M").find(timePart)?.groupValues?.get(1)?.toLongOrNull()?.let { total += it * 60_000L }
+        Regex("(\\d+)S").find(timePart)?.groupValues?.get(1)?.toLongOrNull()?.let { total += it * 1_000L }
         return if (total > 0L) total else 3_600_000L
     }
 

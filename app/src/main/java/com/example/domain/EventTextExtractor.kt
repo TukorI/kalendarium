@@ -49,7 +49,7 @@ object EventTextExtractor {
         RegexOption.IGNORE_CASE
     )
     private val SINGLE_TIME_REGEX = Regex(
-        """\b(?:um\s+)?(\d{1,2})[:.](\d{2})\s*(?:uhr)?\b|\bum\s+(\d{1,2})\s*uhr\b|\b(\d{1,2})\s*uhr\b""",
+        """\b(?:um\s+)?(\d{1,2}):(\d{2})\s*(?:uhr)?\b|\b(?:um\s+)?(\d{1,2})\.(\d{2})\s*uhr\b|\bum\s+(\d{1,2})\s*uhr\b|\b(\d{1,2})\s*uhr\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -202,16 +202,19 @@ object EventTextExtractor {
 
     private fun findSingleTime(text: String): CalTime? {
         for (m in SINGLE_TIME_REGEX.findAll(text)) {
-            val hStr = m.groupValues[1].ifEmpty { m.groupValues[3] }.ifEmpty { m.groupValues[4] }
-            val mStr = m.groupValues[2].ifEmpty { "0" }
+            val hStr = m.groupValues[1]
+                .ifEmpty { m.groupValues[3] }
+                .ifEmpty { m.groupValues[5] }
+                .ifEmpty { m.groupValues[6] }
+            val mStr = m.groupValues[2]
+                .ifEmpty { m.groupValues[4] }
+                .ifEmpty { "0" }
             val h = hStr.toIntOrNull() ?: continue
             val min = mStr.toIntOrNull() ?: 0
             if (h !in 0..23 || min !in 0..59) continue
-            // Avoid misreading dot-separated dates like "14.01.2027" or "14.01." as 14:01,
-            // while still allowing colon-separated times at end of sentence like "10:30."
             val matchEnd = m.range.last + 1
             val matchStart = m.range.first
-            val usesDotSeparator = m.groupValues[1].isNotEmpty() && m.value.contains('.')
+            val usesDotSeparator = m.groupValues[3].isNotEmpty()
             if (usesDotSeparator && matchEnd < text.length && text[matchEnd] == '.') {
                 continue
             }

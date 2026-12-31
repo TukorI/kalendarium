@@ -253,9 +253,11 @@ data class RRuleSpec(
     val preset: RecurrencePreset = RecurrencePreset.NONE,
     val endType: RecurrenceEndType = RecurrenceEndType.NEVER,
     val untilDate: CalDate? = null,
-    val count: Int = 10
+    val count: Int = 10,
+    val customInterval: Int? = null,
+    val customByDay: String? = null
 ) {
-    fun toRRuleString(): String {
+    fun toRRuleString(isAllDay: Boolean = false): String {
         val base = when (preset) {
             RecurrencePreset.NONE -> return ""
             RecurrencePreset.DAILY -> "FREQ=DAILY"
@@ -265,13 +267,42 @@ data class RRuleSpec(
             RecurrencePreset.MONTHLY -> "FREQ=MONTHLY"
             RecurrencePreset.YEARLY -> "FREQ=YEARLY"
         }
+        val withExtras = buildString {
+            append(base)
+            if (customInterval != null && customInterval > 1 && !base.contains("INTERVAL=")) {
+                append(";INTERVAL=").append(customInterval)
+            }
+            if (!customByDay.isNullOrBlank() && !base.contains("BYDAY=")) {
+                append(";BYDAY=").append(customByDay)
+            }
+        }
         return when (endType) {
-            RecurrenceEndType.NEVER -> base
-            RecurrenceEndType.COUNT -> "$base;COUNT=${count.coerceIn(1, 999)}"
+            RecurrenceEndType.NEVER -> withExtras
+            RecurrenceEndType.COUNT -> "$withExtras;COUNT=${count.coerceIn(1, 999)}"
             RecurrenceEndType.UNTIL_DATE -> {
-                val u = untilDate ?: return base
-                val stamp = String.format(Locale.US, "%04d%02d%02dT235959Z", u.year, u.month, u.day)
-                "$base;UNTIL=$stamp"
+                val u = untilDate ?: return withExtras
+                if (isAllDay) {
+                    val dateStamp = String.format(Locale.US, "%04d%02d%02d", u.year, u.month, u.day)
+                    "$withExtras;UNTIL=$dateStamp"
+                } else {
+                    val endCal = u.toCalendar(23, 59).apply {
+                        set(java.util.Calendar.SECOND, 59)
+                    }
+                    val utcCal = java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC")).apply {
+                        timeInMillis = endCal.timeInMillis
+                    }
+                    val stamp = String.format(
+                        Locale.US,
+                        "%04d%02d%02dT%02d%02d%02dZ",
+                        utcCal.get(java.util.Calendar.YEAR),
+                        utcCal.get(java.util.Calendar.MONTH) + 1,
+                        utcCal.get(java.util.Calendar.DAY_OF_MONTH),
+                        utcCal.get(java.util.Calendar.HOUR_OF_DAY),
+                        utcCal.get(java.util.Calendar.MINUTE),
+                        utcCal.get(java.util.Calendar.SECOND)
+                    )
+                    "$withExtras;UNTIL=$stamp"
+                }
             }
         }
     }
@@ -305,24 +336,48 @@ data class RRuleSpec(
                 }
             }
             val freq = RecurrenceFrequency.fromRRule(rrule)
-            val interval = params["INTERVAL"]?.toIntOrNull() ?: 1
-            val byDay = params["BYDAY"]?.split(',')?.map { it.trim() }?.toSet().orEmpty()
+            val interval = params["INTERVAL"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+            val rawByDay = params["BYDAY"]?.trim()?.takeIf { it.isNotEmpty() }
+            val byDaySet = rawByDay?.split(',')?.map { it.trim() }?.toSet().orEmpty()
             val preset = when (freq) {
                 RecurrenceFrequency.NONE -> RecurrencePreset.NONE
                 RecurrenceFrequency.DAILY -> RecurrencePreset.DAILY
                 RecurrenceFrequency.WEEKLY -> when {
-                    byDay == setOf("MO", "TU", "WE", "TH", "FR") -> RecurrencePreset.WEEKDAYS
-                    interval == 2 -> RecurrencePreset.BIWEEKLY
+                    byDaySet == setOf("MO", "TU", "WE", "TH", "FR") && interval == 1 -> RecurrencePreset.WEEKDAYS
+                    interval == 2 && rawByDay == null -> RecurrencePreset.BIWEEKLY
                     else -> RecurrencePreset.WEEKLY
                 }
                 RecurrenceFrequency.MONTHLY -> RecurrencePreset.MONTHLY
                 RecurrenceFrequency.YEARLY -> RecurrencePreset.YEARLY
             }
+            val preservedInterval = when {
+                preset == RecurrencePreset.BIWEEKLY -> null
+                interval > 1 -> interval
+                else -> null
+            }
+            val preservedByDay = if (preset == RecurrencePreset.WEEKDAYS) null else rawByDay
             val countVal = params["COUNT"]?.toIntOrNull()
             val untilRaw = params["UNTIL"]
             val untilParsed = untilRaw?.let { raw ->
                 val d = raw.filter { it.isDigit() }
-                if (d.length >= 8) {
+                if (d.length >= 14 && raw.endsWith("Z", ignoreCase = true)) {
+                    val y = d.substring(0, 4).toIntOrNull()
+                    val m = d.substring(4, 6).toIntOrNull()
+                    val day = d.substring(6, 8).toIntOrNull()
+                    val hh = d.substring(8, 10).toIntOrNull()
+                    val mm = d.substring(10, 12).toIntOrNull()
+                    val ss = d.substring(12, 14).toIntOrNull()
+                    if (y != null && m != null && day != null && hh != null && mm != null && ss != null && m in 1..12) {
+                        val maxD = CalDate(y, m, 1).daysInMonth()
+                        if (day in 1..maxD && hh in 0..23 && mm in 0..59 && ss in 0..59) {
+                            val utcCal = java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC")).apply {
+                                set(y, m - 1, day, hh, mm, ss)
+                                set(java.util.Calendar.MILLISECOND, 0)
+                            }
+                            CalDate.fromEpochMillis(utcCal.timeInMillis)
+                        } else null
+                    } else null
+                } else if (d.length >= 8) {
                     val y = d.substring(0, 4).toIntOrNull()
                     val m = d.substring(4, 6).toIntOrNull()
                     val day = d.substring(6, 8).toIntOrNull()
@@ -341,7 +396,9 @@ data class RRuleSpec(
                 preset = preset,
                 endType = endType,
                 untilDate = untilParsed,
-                count = (countVal ?: 10).coerceIn(1, 999)
+                count = (countVal ?: 10).coerceIn(1, 999),
+                customInterval = preservedInterval,
+                customByDay = preservedByDay
             )
         }
     }

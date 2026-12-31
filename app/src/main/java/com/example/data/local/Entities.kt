@@ -59,7 +59,7 @@ data class CalendarEntity(
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index("calendarId"), Index("uid")]
+    indices = [Index("calendarId"), Index(value = ["calendarId", "uid"], unique = true)]
 )
 data class EventEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,

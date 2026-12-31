@@ -580,7 +580,7 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                     val existingSysId = if (existingEvent?.source == CalendarSource.SYSTEM_DAVX5) {
                         existingEvent.systemEventId
                     } else null
-                    systemSource.insertOrUpdateSystemEvent(
+                    val rawResult = systemSource.insertOrUpdateSystemEvent(
                         existingSystemEventId = existingSysId,
                         systemCalendarId = sysCalId,
                         title = title,
@@ -590,14 +590,31 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                         endMillis = endMillis,
                         isAllDay = isAllDay,
                         recurrenceRule = recurrenceRule,
-                        reminderMinutes = reminderMinutes
-                    ).map { RemoteWriteOutcome() }.also { result ->
-                        if (result.isSuccess && existingEvent != null && existingEvent.source != CalendarSource.SYSTEM_DAVX5) {
-                            existingEvent.localEventId?.let { repository.deleteEvent(it) }
+                        reminderMinutes = reminderMinutes,
+                        exDates = overrideExDates,
+                        previousReminderMinutes = existingEvent?.reminderMinutes,
+                        hasPreviousReminderSnapshot = existingEvent?.source == CalendarSource.SYSTEM_DAVX5
+                    )
+                    val en = CalDate.isEnglishLocale()
+                    rawResult.map {
+                        var warning: String? = null
+                        if (existingEvent != null && existingEvent.source != CalendarSource.SYSTEM_DAVX5) {
+                            val delRes = existingEvent.localEventId?.let { repository.deleteEvent(it) }
+                            if (delRes != null && delRes.isFailure) {
+                                warning = if (en) {
+                                    "Could not delete old copy"
+                                } else {
+                                    "Alte Kopie konnte nicht gelöscht werden"
+                                }
+                            }
                         }
                         if (triggerSystemRefresh) {
                             permissionVersion.value += 1
                         }
+                        RemoteWriteOutcome(
+                            isRemoteSynced = warning == null,
+                            warning = warning
+                        )
                     }
                 }
             }
@@ -612,7 +629,7 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                     val existingLocalId = if (existingEvent?.source != CalendarSource.SYSTEM_DAVX5) {
                         existingEvent?.localEventId
                     } else null
-                    repository.saveEvent(
+                    val rawResult = repository.saveEvent(
                         existingEventId = existingLocalId,
                         calendarId = localCalId,
                         title = title,
@@ -624,13 +641,28 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                         recurrenceRule = recurrenceRule,
                         reminderMinutes = reminderMinutes,
                         exDates = overrideExDates ?: existingEvent?.exDates
-                    ).also { result ->
-                        if (result.isSuccess && existingEvent != null && existingEvent.source == CalendarSource.SYSTEM_DAVX5) {
-                            existingEvent.systemEventId?.let { systemSource.deleteSystemEvent(it) }
+                    )
+                    val en = CalDate.isEnglishLocale()
+                    rawResult.map { outcome ->
+                        var finalOutcome = outcome
+                        if (existingEvent != null && existingEvent.source == CalendarSource.SYSTEM_DAVX5) {
+                            val delRes = existingEvent.systemEventId?.let { systemSource.deleteSystemEvent(it) }
+                            if (delRes != null && delRes.isFailure) {
+                                val msg = if (en) {
+                                    "Could not delete old system copy"
+                                } else {
+                                    "Alte System-Kopie konnte nicht gelöscht werden"
+                                }
+                                finalOutcome = outcome.copy(
+                                    isRemoteSynced = false,
+                                    warning = listOfNotNull(outcome.warning, msg).joinToString(" · ")
+                                )
+                            }
                             if (triggerSystemRefresh) {
                                 permissionVersion.value += 1
                             }
                         }
+                        finalOutcome
                     }
                 }
             }
@@ -694,6 +726,11 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         } else {
             event.exDates
         }
+        val shiftedRule = if (event.recurrenceRule.isNotBlank() && dayDelta != 0) {
+            shiftRRuleUntil(event.recurrenceRule, dayDelta)
+        } else {
+            event.recurrenceRule
+        }
         viewModelScope.launch {
             val res = persistEventInternal(
                 existingEvent = event,
@@ -704,10 +741,10 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                 startMillis = newStartMillis,
                 endMillis = newEndMillis,
                 isAllDay = event.isAllDay,
-                recurrenceRule = event.recurrenceRule,
+                recurrenceRule = shiftedRule,
                 reminderMinutes = event.reminderMinutes,
                 triggerSystemRefresh = true,
-                overrideExDates = shiftedExDates
+                overrideExDates = shiftedExDates.takeIf { it != event.exDates }
             )
             if (res.isSuccess) {
                 refreshBackgroundArtifacts()
@@ -1099,6 +1136,58 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                 .distinct()
                 .sorted()
                 .joinToString(",")
+        }
+
+        private val RRULE_UNTIL_REGEX = Regex("""(^|;)(UNTIL=)([^;]+)""", RegexOption.IGNORE_CASE)
+
+        internal fun shiftRRuleUntil(rrule: String, dayDelta: Int): String {
+            if (dayDelta == 0 || rrule.isBlank()) return rrule
+            return RRULE_UNTIL_REGEX.replace(rrule) { match ->
+                val prefix = match.groupValues[1]
+                val key = match.groupValues[2]
+                val raw = match.groupValues[3].trim()
+                val digits = raw.filter { it.isDigit() }
+                val shifted = when {
+                    raw.length == 8 && digits.length == 8 -> {
+                        val y = digits.substring(0, 4).toIntOrNull()
+                        val m = digits.substring(4, 6).toIntOrNull()
+                        val d = digits.substring(6, 8).toIntOrNull()
+                        if (y != null && m != null && d != null && m in 1..12 && d in 1..CalDate(y, m, 1).daysInMonth()) {
+                            val nd = CalDate(y, m, d).plusDays(dayDelta)
+                            String.format(java.util.Locale.US, "%04d%02d%02d", nd.year, nd.month, nd.day)
+                        } else raw
+                    }
+                    digits.length >= 14 && raw.endsWith("Z", ignoreCase = true) -> {
+                        val y = digits.substring(0, 4).toIntOrNull()
+                        val m = digits.substring(4, 6).toIntOrNull()
+                        val d = digits.substring(6, 8).toIntOrNull()
+                        val hh = digits.substring(8, 10).toIntOrNull()
+                        val mm = digits.substring(10, 12).toIntOrNull()
+                        val ss = digits.substring(12, 14).toIntOrNull()
+                        if (y != null && m != null && d != null && hh != null && mm != null && ss != null && m in 1..12 &&
+                            d in 1..CalDate(y, m, 1).daysInMonth() && hh in 0..23 && mm in 0..59 && ss in 0..59
+                        ) {
+                            val utcCal = java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC")).apply {
+                                set(y, m - 1, d, hh, mm, ss)
+                                set(java.util.Calendar.MILLISECOND, 0)
+                                add(java.util.Calendar.DAY_OF_MONTH, dayDelta)
+                            }
+                            String.format(
+                                java.util.Locale.US,
+                                "%04d%02d%02dT%02d%02d%02dZ",
+                                utcCal.get(java.util.Calendar.YEAR),
+                                utcCal.get(java.util.Calendar.MONTH) + 1,
+                                utcCal.get(java.util.Calendar.DAY_OF_MONTH),
+                                utcCal.get(java.util.Calendar.HOUR_OF_DAY),
+                                utcCal.get(java.util.Calendar.MINUTE),
+                                utcCal.get(java.util.Calendar.SECOND)
+                            )
+                        } else raw
+                    }
+                    else -> raw
+                }
+                "$prefix$key$shifted"
+            }
         }
     }
 }

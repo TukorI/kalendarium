@@ -81,6 +81,14 @@ interface CalendarDao {
     @Query(
         """
         SELECT e.* FROM events e
+        WHERE e.pendingSyncAction != 'DELETE' AND e.reminderMinutes IS NOT NULL
+        """
+    )
+    suspend fun getAllEventsWithReminders(): List<EventEntity>
+
+    @Query(
+        """
+        SELECT e.* FROM events e
         INNER JOIN calendars c ON e.calendarId = c.id
         WHERE c.isVisible = 1 AND e.pendingSyncAction != 'DELETE' AND e.reminderMinutes IS NOT NULL
         """

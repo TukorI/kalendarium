@@ -54,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -588,8 +589,8 @@ fun CalendarsAndCalDavSheet(
             en = en,
             isBusy = isSyncing,
             onDismiss = { showAddCalDavDialog = false },
-            onConnect = { displayName, url, user, pass, allowHttp, setErr ->
-                onAddCalDavAccount(displayName, url, user, pass, allowHttp) { result ->
+            onConnect = { displayName, url, user, pass, setErr ->
+                onAddCalDavAccount(displayName, url, user, pass, false) { result ->
                     result.fold(
                         onSuccess = { showAddCalDavDialog = false },
                         onFailure = {
@@ -662,10 +663,11 @@ private fun LocalCalendarDialog(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (isChosen) {
+                                        val checkTint = if (Color(option.hex).luminance() > 0.5f) Color.Black else Color.White
                                         Icon(
                                             Icons.Rounded.Check,
                                             contentDescription = option.labelDe,
-                                            tint = Color.Black,
+                                            tint = checkTint,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
@@ -727,10 +729,11 @@ private fun CalendarToggleRow(
             contentAlignment = Alignment.Center
         ) {
             if (calendar.isVisible) {
+                val checkTint = if (color.luminance() > 0.5f) Color.Black else Color.White
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = if (en) "Visible" else "Sichtbar",
-                    tint = Color.White,
+                    tint = checkTint,
                     modifier = Modifier.size(14.dp)
                 )
             }
@@ -800,7 +803,6 @@ private fun AddCalDavAccountDialog(
         serverUrl: String,
         username: String,
         password: String,
-        allowInsecureHttp: Boolean,
         onError: (String) -> Unit
     ) -> Unit
 ) {
@@ -918,7 +920,7 @@ private fun AddCalDavAccountDialog(
                 enabled = !isBusy && serverUrl.isNotBlank() && username.isNotBlank(),
                 onClick = {
                     errorMessage = null
-                    onConnect(displayName, serverUrl, username, password, false) { err ->
+                    onConnect(displayName, serverUrl, username, password) { err ->
                         errorMessage = err
                     }
                 },

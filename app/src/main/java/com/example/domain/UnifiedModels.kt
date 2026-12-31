@@ -57,6 +57,7 @@ private val EXPLICIT_BIRTHDAY_KEYWORD_REGEX =
     Regex("""(?i)\b(?:geburtstag|birthday|bday)\b""")
 
 fun UnifiedEvent.isBirthday(calendarName: String? = null): Boolean {
+    if (!isAllDay) return false
     if (EXPLICIT_BIRTH_YEAR_REGEX.containsMatchIn(description) ||
         EXPLICIT_BIRTH_YEAR_REGEX.containsMatchIn(title)
     ) {
@@ -66,11 +67,10 @@ fun UnifiedEvent.isBirthday(calendarName: String? = null): Boolean {
         calendarName.contains("geburtstag", ignoreCase = true) ||
             calendarName.contains("birthday", ignoreCase = true)
         )
-    if (calIsBirthday && isAllDay) return true
+    if (calIsBirthday) return true
 
     // Standalone all-day birthday entry (exclude timed parties, dinners, gift shopping, etc.)
-    return isAllDay &&
-        EXPLICIT_BIRTHDAY_KEYWORD_REGEX.containsMatchIn(title) &&
+    return EXPLICIT_BIRTHDAY_KEYWORD_REGEX.containsMatchIn(title) &&
         !PARTY_OR_EVENT_WORD_REGEX.containsMatchIn(title)
 }
 

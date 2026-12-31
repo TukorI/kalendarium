@@ -33,9 +33,12 @@ object ReminderScheduler {
     const val EXTRA_DATE_ISO = "extra_date_iso"
     const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
     const val EXTRA_SNOOZE_MINUTES = "extra_snooze_minutes"
+    const val EXTRA_EVENT_ID = "extra_event_id"
+    const val EXTRA_IS_SNOOZE = "extra_is_snooze"
 
     private const val PREFS_NAME = "kalendarium_scheduled_alarms"
     private const val KEY_CODES = "codes"
+    private const val KEY_SNOOZES = "snoozes"
     private const val MAX_SCHEDULED_ALARMS = 64
 
     fun computeSnoozeTriggerMillis(nowMillis: Long, snoozeMinutes: Int): Long =
@@ -47,13 +50,53 @@ object ReminderScheduler {
         subtitle: String,
         dateIso: String?,
         notificationId: Int,
-        snoozeMinutes: Int
+        snoozeMinutes: Int,
+        eventId: String? = null
     ) {
         val appContext = context.applicationContext
         ensureNotificationChannel(appContext)
         val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val triggerAt = computeSnoozeTriggerMillis(System.currentTimeMillis(), snoozeMinutes)
-        // Separate request code space from scheduled event reminders so unrelated edits never cancel a snooze
+        scheduleSnoozeAlarmInternal(
+            appContext = appContext,
+            alarmManager = alarmManager,
+            title = title,
+            subtitle = subtitle,
+            dateIso = dateIso,
+            notificationId = notificationId,
+            triggerAt = triggerAt,
+            eventId = eventId
+        )
+        saveSnoozeRecord(
+            context = appContext,
+            notificationId = notificationId,
+            triggerAt = triggerAt,
+            title = title,
+            subtitle = subtitle,
+            dateIso = dateIso,
+            eventId = eventId
+        )
+    }
+
+    fun removeSnoozeRecord(context: Context, notificationId: Int) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val existing = loadSnoozeRecords(prefs)
+        val filtered = existing.filterNot { it.optInt("notifId") == notificationId }
+        if (filtered.size != existing.size) {
+            saveSnoozeList(prefs, filtered)
+        }
+    }
+
+    private fun scheduleSnoozeAlarmInternal(
+        appContext: Context,
+        alarmManager: AlarmManager,
+        title: String,
+        subtitle: String,
+        dateIso: String?,
+        notificationId: Int,
+        triggerAt: Long,
+        eventId: String?
+    ) {
         val snoozeRequestCode = notificationId xor 0x5A5A5A5A
         val intent = Intent(appContext, EventReminderReceiver::class.java).apply {
             action = ACTION_EVENT_REMINDER
@@ -62,7 +105,11 @@ object ReminderScheduler {
             if (!dateIso.isNullOrBlank()) {
                 putExtra(EXTRA_DATE_ISO, dateIso)
             }
+            if (!eventId.isNullOrBlank()) {
+                putExtra(EXTRA_EVENT_ID, eventId)
+            }
             putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            putExtra(EXTRA_IS_SNOOZE, true)
         }
         val pi = PendingIntent.getBroadcast(
             appContext,
@@ -73,6 +120,63 @@ object ReminderScheduler {
         runCatching {
             alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
         }
+    }
+
+    private fun cancelSnoozeAlarm(appContext: Context, alarmManager: AlarmManager, notificationId: Int) {
+        val snoozeRequestCode = notificationId xor 0x5A5A5A5A
+        val cancelIntent = Intent(appContext, EventReminderReceiver::class.java).apply {
+            action = ACTION_EVENT_REMINDER
+        }
+        val pi = PendingIntent.getBroadcast(
+            appContext,
+            snoozeRequestCode,
+            cancelIntent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (pi != null) {
+            alarmManager.cancel(pi)
+            pi.cancel()
+        }
+    }
+
+    private fun saveSnoozeRecord(
+        context: Context,
+        notificationId: Int,
+        triggerAt: Long,
+        title: String,
+        subtitle: String,
+        dateIso: String?,
+        eventId: String?
+    ) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val items = loadSnoozeRecords(prefs)
+            .filterNot { it.optInt("notifId") == notificationId }
+            .toMutableList()
+        items.add(
+            org.json.JSONObject().apply {
+                put("notifId", notificationId)
+                put("triggerAt", triggerAt)
+                put("title", title)
+                put("subtitle", subtitle)
+                put("dateIso", dateIso.orEmpty())
+                put("eventId", eventId.orEmpty())
+            }
+        )
+        saveSnoozeList(prefs, items)
+    }
+
+    private fun loadSnoozeRecords(prefs: android.content.SharedPreferences): List<org.json.JSONObject> {
+        val raw = prefs.getString(KEY_SNOOZES, null) ?: return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveSnoozeList(prefs: android.content.SharedPreferences, items: List<org.json.JSONObject>) {
+        val arr = org.json.JSONArray()
+        items.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_SNOOZES, arr.toString()).apply()
     }
 
     fun ensureNotificationChannel(context: Context) {
@@ -130,8 +234,35 @@ object ReminderScheduler {
 
         val repo = CalendarRepository(AppDatabase.getInstance(appContext).calendarDao())
         val calendars = repo.getAllCalendarsOnce()
-        val events = repo.getVisibleEventsWithReminders()
+        val events = repo.getAllEventsWithReminders()
         val now = System.currentTimeMillis()
+        val activeEventIds = events.map { "room_${it.id}" }.toSet()
+
+        // Reconcile persisted snooze alarms: cancel expired/deleted ones, re-schedule live ones after reboot/edits
+        val survivingSnoozes = mutableListOf<org.json.JSONObject>()
+        for (snooze in loadSnoozeRecords(prefs)) {
+            val nId = snooze.optInt("notifId", Int.MIN_VALUE)
+            val triggerAt = snooze.optLong("triggerAt", 0L)
+            val evId = snooze.optString("eventId", "")
+            val eventStillExists = evId.isEmpty() || evId in activeEventIds
+            if (nId == Int.MIN_VALUE || triggerAt <= now + 5_000L || !eventStillExists) {
+                if (nId != Int.MIN_VALUE) cancelSnoozeAlarm(appContext, alarmManager, nId)
+            } else {
+                survivingSnoozes.add(snooze)
+                scheduleSnoozeAlarmInternal(
+                    appContext = appContext,
+                    alarmManager = alarmManager,
+                    title = snooze.optString("title"),
+                    subtitle = snooze.optString("subtitle"),
+                    dateIso = snooze.optString("dateIso").ifBlank { null },
+                    notificationId = nId,
+                    triggerAt = triggerAt,
+                    eventId = evId.ifBlank { null }
+                )
+            }
+        }
+        saveSnoozeList(prefs, survivingSnoozes)
+
         val retainedEntries = if (cancelExisting) {
             emptySet()
         } else {
@@ -237,7 +368,9 @@ object ReminderScheduler {
                 putExtra(EXTRA_TITLE, occ.formatDisplayTitle())
                 putExtra(EXTRA_SUBTITLE, subtitle)
                 putExtra(EXTRA_DATE_ISO, occ.occurrenceDate.toIsoString())
+                putExtra(EXTRA_EVENT_ID, occ.event.id)
                 putExtra(EXTRA_NOTIFICATION_ID, requestCode)
+                putExtra(EXTRA_IS_SNOOZE, false)
             }
             val pi = PendingIntent.getBroadcast(
                 appContext,

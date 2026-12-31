@@ -90,9 +90,10 @@ class KalendariumAgendaWidget : AppWidgetProvider() {
                                 val dayStartMs = occ.occurrenceDate.toEpochMillis(0, 0)
                                 val dayEndMs = occ.occurrenceDate.plusDays(1).toEpochMillis(0, 0)
                                 val startsBefore = occ.startMillis < dayStartMs
+                                val startsAtOrBefore = occ.startMillis <= dayStartMs
                                 val endsAtOrAfter = occ.endMillis >= dayEndMs
                                 val timePart = when {
-                                    occ.event.isAllDay || (startsBefore && endsAtOrAfter) ->
+                                    occ.event.isAllDay || (startsAtOrBefore && endsAtOrAfter) ->
                                         if (en) "All day" else "Ganztägig"
                                     startsBefore ->
                                         "→ ${CalTime.fromEpochMillis(occ.endMillis).format24h()}"

@@ -22,7 +22,11 @@ data class CalDavDiscoveryResult(
     val calendars: List<CalDavCalendarInfo>
 )
 
-class CalDavException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class CalDavException(
+    message: String,
+    cause: Throwable? = null,
+    val httpCode: Int? = null
+) : Exception(message, cause)
 
 /**
  * Direct FOSS CalDAV client using OkHttp (RFC 4791 / WebDAV).
@@ -408,20 +412,27 @@ class CalDavClient {
         return when (code) {
             401 -> CalDavException(
                 if (en) "Authentication failed (401): check username or password."
-                else "Anmeldung fehlgeschlagen (401): Benutzername oder Passwort prüfen."
+                else "Anmeldung fehlgeschlagen (401): Benutzername oder Passwort prüfen.",
+                httpCode = code
             )
-            403 -> CalDavException(if (en) "Access denied (403)." else "Zugriff verweigert (403).")
+            403 -> CalDavException(
+                if (en) "Access denied (403)." else "Zugriff verweigert (403).",
+                httpCode = code
+            )
             404 -> CalDavException(
                 if (en) "CalDAV endpoint not found (404). Check URL."
-                else "CalDAV-Endpunkt nicht gefunden (404). URL prüfen."
+                else "CalDAV-Endpunkt nicht gefunden (404). URL prüfen.",
+                httpCode = code
             )
             412 -> CalDavException(
                 if (en) "Sync conflict (412): event was modified on the server."
-                else "Konflikt bei Synchronisation (412): Termin wurde auf dem Server geändert."
+                else "Konflikt bei Synchronisation (412): Termin wurde auf dem Server geändert.",
+                httpCode = code
             )
             else -> CalDavException(
                 if (en) "CalDAV error ($code): $statusMessage"
-                else "CalDAV-Fehler ($code): $statusMessage"
+                else "CalDAV-Fehler ($code): $statusMessage",
+                httpCode = code
             )
         }
     }

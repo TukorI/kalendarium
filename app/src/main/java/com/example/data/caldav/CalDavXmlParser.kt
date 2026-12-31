@@ -34,7 +34,7 @@ object CalDavXmlParser {
                     if (local.equals(targetLocalName, ignoreCase = true)) {
                         insideTarget = true
                     } else if (insideTarget && local.equals("href", ignoreCase = true)) {
-                        val text = parser.nextText().trim()
+                        val text = safeNextText(parser).trim()
                         if (text.isNotEmpty()) return text
                     }
                 }
@@ -81,16 +81,16 @@ object CalDavXmlParser {
                             supportsVEvent = false
                         }
                         inResponse && local.equals("href", ignoreCase = true) && href.isEmpty() -> {
-                            href = parser.nextText().trim()
+                            href = safeNextText(parser).trim()
                         }
                         inResponse && local.equals("displayname", ignoreCase = true) -> {
-                            displayName = parser.nextText().trim()
+                            displayName = safeNextText(parser).trim()
                         }
                         inResponse && local.equals("calendar-color", ignoreCase = true) -> {
-                            colorStr = parser.nextText().trim()
+                            colorStr = safeNextText(parser).trim()
                         }
                         inResponse && local.equals("getctag", ignoreCase = true) -> {
-                            cTag = parser.nextText().trim().ifEmpty { null }
+                            cTag = safeNextText(parser).trim().ifEmpty { null }
                         }
                         inResponse && local.equals("resourcetype", ignoreCase = true) -> {
                             inResourceType = true
@@ -161,13 +161,13 @@ object CalDavXmlParser {
                             calendarData = ""
                         }
                         inResponse && local.equals("href", ignoreCase = true) && href.isEmpty() -> {
-                            href = parser.nextText().trim()
+                            href = safeNextText(parser).trim()
                         }
                         inResponse && local.equals("getetag", ignoreCase = true) -> {
-                            etag = parser.nextText().trim().ifEmpty { null }
+                            etag = safeNextText(parser).trim().ifEmpty { null }
                         }
                         inResponse && local.equals("calendar-data", ignoreCase = true) -> {
-                            calendarData = parser.nextText()
+                            calendarData = safeNextText(parser)
                         }
                     }
                 }
@@ -191,9 +191,26 @@ object CalDavXmlParser {
         return events
     }
 
+    private fun safeNextText(parser: XmlPullParser): String {
+        val sb = StringBuilder()
+        var depth = 1
+        while (depth > 0) {
+            when (parser.next()) {
+                XmlPullParser.TEXT -> if (depth == 1) sb.append(parser.text.orEmpty())
+                XmlPullParser.START_TAG -> depth++
+                XmlPullParser.END_TAG -> depth--
+                XmlPullParser.END_DOCUMENT -> break
+            }
+        }
+        return sb.toString()
+    }
+
     private fun newSafeParser(xml: String): XmlPullParser {
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+        runCatching {
+            parser.setFeature("http://xmlpull.org/v1/doc/features.html#process-docdecl", false)
+        }
         parser.setInput(StringReader(xml))
         return parser
     }

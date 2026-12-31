@@ -25,16 +25,21 @@ class EventReminderReceiver : BroadcastReceiver() {
                 showReminderNotification(context, intent)
                 val firedCode = intent.getIntExtra(ReminderScheduler.EXTRA_NOTIFICATION_ID, Int.MIN_VALUE)
                     .takeIf { it != Int.MIN_VALUE }
-                val pendingResult = goAsync()
-                CoroutineScope(Dispatchers.IO).launch {
-                    try {
-                        ReminderScheduler.rescheduleAll(
-                            context = context,
-                            cancelExisting = false,
-                            firedRequestCode = firedCode
-                        )
-                    } finally {
-                        pendingResult.finish()
+                val isSnooze = intent.getBooleanExtra(ReminderScheduler.EXTRA_IS_SNOOZE, false)
+                if (isSnooze && firedCode != null) {
+                    ReminderScheduler.removeSnoozeRecord(context, firedCode)
+                } else {
+                    val pendingResult = goAsync()
+                    CoroutineScope(Dispatchers.IO).launch {
+                        try {
+                            ReminderScheduler.rescheduleAll(
+                                context = context,
+                                cancelExisting = false,
+                                firedRequestCode = firedCode
+                            )
+                        } finally {
+                            pendingResult.finish()
+                        }
                     }
                 }
             }
@@ -44,6 +49,7 @@ class EventReminderReceiver : BroadcastReceiver() {
                     ?: context.getString(R.string.app_name)
                 val subtitle = intent.getStringExtra(ReminderScheduler.EXTRA_SUBTITLE).orEmpty()
                 val dateIso = intent.getStringExtra(ReminderScheduler.EXTRA_DATE_ISO)
+                val eventId = intent.getStringExtra(ReminderScheduler.EXTRA_EVENT_ID)
                 val notifId = intent.getIntExtra(ReminderScheduler.EXTRA_NOTIFICATION_ID, title.hashCode())
                 val snoozeMins = intent.getIntExtra(ReminderScheduler.EXTRA_SNOOZE_MINUTES, 15).coerceIn(1, 24 * 60)
                 runCatching {
@@ -55,12 +61,14 @@ class EventReminderReceiver : BroadcastReceiver() {
                     subtitle = subtitle,
                     dateIso = dateIso,
                     notificationId = notifId,
-                    snoozeMinutes = snoozeMins
+                    snoozeMinutes = snoozeMins,
+                    eventId = eventId
                 )
             }
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
+            Intent.ACTION_DATE_CHANGED,
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 val pendingResult = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
@@ -91,6 +99,7 @@ class EventReminderReceiver : BroadcastReceiver() {
             ?: context.getString(R.string.app_name)
         val subtitle = intent.getStringExtra(ReminderScheduler.EXTRA_SUBTITLE).orEmpty()
         val dateIso = intent.getStringExtra(ReminderScheduler.EXTRA_DATE_ISO)
+        val eventId = intent.getStringExtra(ReminderScheduler.EXTRA_EVENT_ID)
         val notifId = intent.getIntExtra(ReminderScheduler.EXTRA_NOTIFICATION_ID, title.hashCode())
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -111,18 +120,20 @@ class EventReminderReceiver : BroadcastReceiver() {
             title = title,
             subtitle = subtitle,
             dateIso = dateIso,
+            eventId = eventId,
             notifId = notifId,
             snoozeMinutes = 15,
-            requestCode = notifId * 31 + 15
+            requestCode = notifId xor 0x3C3C3C3C
         )
         val snooze60Pi = buildSnoozePendingIntent(
             context = context,
             title = title,
             subtitle = subtitle,
             dateIso = dateIso,
+            eventId = eventId,
             notifId = notifId,
             snoozeMinutes = 60,
-            requestCode = notifId * 31 + 60
+            requestCode = notifId xor 0x69696969
         )
 
         val notification = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
@@ -147,6 +158,7 @@ class EventReminderReceiver : BroadcastReceiver() {
         title: String,
         subtitle: String,
         dateIso: String?,
+        eventId: String?,
         notifId: Int,
         snoozeMinutes: Int,
         requestCode: Int
@@ -157,6 +169,9 @@ class EventReminderReceiver : BroadcastReceiver() {
             putExtra(ReminderScheduler.EXTRA_SUBTITLE, subtitle)
             if (!dateIso.isNullOrBlank()) {
                 putExtra(ReminderScheduler.EXTRA_DATE_ISO, dateIso)
+            }
+            if (!eventId.isNullOrBlank()) {
+                putExtra(ReminderScheduler.EXTRA_EVENT_ID, eventId)
             }
             putExtra(ReminderScheduler.EXTRA_NOTIFICATION_ID, notifId)
             putExtra(ReminderScheduler.EXTRA_SNOOZE_MINUTES, snoozeMinutes)

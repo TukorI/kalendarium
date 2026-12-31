@@ -34,6 +34,7 @@ import com.example.ui.CalendarViewModel
 import com.example.ui.screens.buildAgendaSections
 import com.example.ui.screens.computeWeekDragTarget
 import com.example.ui.screens.layoutDayTimedOccurrences
+import com.example.ui.sheets.isLikelyPhoneNumber
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -629,12 +630,20 @@ class CalendarCoreTest {
             endType = RecurrenceEndType.UNTIL_DATE,
             untilDate = CalDate(2027, 3, 15)
         )
-        val encoded = weekdaysUntil.toRRuleString()
-        assertEquals("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20270315T235959Z", encoded)
-        val parsed = RRuleSpec.parse(encoded)
-        assertEquals(RecurrencePreset.WEEKDAYS, parsed.preset)
-        assertEquals(RecurrenceEndType.UNTIL_DATE, parsed.endType)
-        assertEquals(CalDate(2027, 3, 15), parsed.untilDate)
+        val encodedAllDay = weekdaysUntil.toRRuleString(isAllDay = true)
+        assertEquals("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20270315", encodedAllDay)
+        val parsedAllDay = RRuleSpec.parse(encodedAllDay)
+        assertEquals(RecurrencePreset.WEEKDAYS, parsedAllDay.preset)
+        assertEquals(RecurrenceEndType.UNTIL_DATE, parsedAllDay.endType)
+        assertEquals(CalDate(2027, 3, 15), parsedAllDay.untilDate)
+
+        val encodedTimed = weekdaysUntil.toRRuleString(isAllDay = false)
+        assertTrue(encodedTimed.startsWith("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL="))
+        assertTrue(encodedTimed.endsWith("Z"))
+        val parsedTimed = RRuleSpec.parse(encodedTimed)
+        assertEquals(RecurrencePreset.WEEKDAYS, parsedTimed.preset)
+        assertEquals(RecurrenceEndType.UNTIL_DATE, parsedTimed.endType)
+        assertEquals(CalDate(2027, 3, 15), parsedTimed.untilDate)
 
         val biweeklyCount = RRuleSpec(
             preset = RecurrencePreset.BIWEEKLY,
@@ -1147,5 +1156,275 @@ class CalendarCoreTest {
         )
         assertEquals("2026-12-30", CalendarViewModel.shiftExDates("2026-12-30", 0))
         assertEquals("", CalendarViewModel.shiftExDates("", 2))
+    }
+
+    @Test
+    fun `layoutDayTimedOccurrences handles late night 23-50 to 23-59 event without crashing`() {
+        val date = CalDate(2026, 12, 31)
+        val start = date.toEpochMillis(23, 50)
+        val end = date.toEpochMillis(23, 59)
+        val ev = UnifiedEvent(
+            id = "late-1",
+            unifiedCalendarId = "local:1",
+            uid = "late-uid-1",
+            title = "Später Termin",
+            location = "",
+            description = "",
+            startMillis = start,
+            endMillis = end,
+            isAllDay = false,
+            recurrenceRule = "",
+            exDates = "",
+            pendingSyncAction = "",
+            source = CalendarSource.LOCAL,
+            localEventId = 1L,
+            isReadOnly = false
+        )
+        val occ = UnifiedOccurrence(
+            event = ev,
+            occurrenceDate = date,
+            startMillis = start,
+            endMillis = end,
+            calendarColorHex = 0xFF0A84FFL,
+            calendarName = "Lokal"
+        )
+        val layouts = layoutDayTimedOccurrences(date, listOf(occ))
+        assertEquals(1, layouts.size)
+        assertEquals(23 * 60 + 50, layouts[0].startMinutes)
+        assertEquals(25, layouts[0].durationMinutes)
+    }
+
+    @Test
+    fun `rruleSpec preserves custom interval and byDay when changing count or until`() {
+        val parsed = RRuleSpec.parse("FREQ=WEEKLY;INTERVAL=3;BYDAY=MO,WE;COUNT=5")
+        assertEquals(RecurrencePreset.WEEKLY, parsed.preset)
+        assertEquals(3, parsed.customInterval)
+        assertEquals("MO,WE", parsed.customByDay)
+        assertEquals(5, parsed.count)
+
+        val editedCount = parsed.copy(count = 8)
+        assertEquals("FREQ=WEEKLY;INTERVAL=3;BYDAY=MO,WE;COUNT=8", editedCount.toRRuleString(isAllDay = true))
+
+        val editedUntil = parsed.copy(
+            endType = RecurrenceEndType.UNTIL_DATE,
+            untilDate = CalDate(2027, 6, 30)
+        )
+        assertEquals("FREQ=WEEKLY;INTERVAL=3;BYDAY=MO,WE;UNTIL=20270630", editedUntil.toRRuleString(isAllDay = true))
+    }
+
+    @Test
+    fun `timed birthday party is not misclassified as birthday`() {
+        val date = CalDate(2026, 10, 12)
+        val timedParty = UnifiedEvent(
+            id = "party-1",
+            unifiedCalendarId = "local:1",
+            uid = "party-uid-1",
+            title = "Geburtstagsfeier Max (geb. 1990)",
+            location = "Kneipe",
+            description = "Abends feiern",
+            startMillis = date.toEpochMillis(19, 0),
+            endMillis = date.toEpochMillis(23, 0),
+            isAllDay = false,
+            recurrenceRule = "",
+            exDates = "",
+            pendingSyncAction = "",
+            source = CalendarSource.LOCAL,
+            localEventId = 1L,
+            isReadOnly = false
+        )
+        assertFalse(timedParty.isBirthday())
+
+        val allDayBday = timedParty.copy(
+            id = "bday-1",
+            title = "Max Geburtstag (geb. 1990)",
+            startMillis = date.toEpochMillis(0, 0),
+            endMillis = date.toEpochMillis(23, 59),
+            isAllDay = true
+        )
+        assertTrue(allDayBday.isBirthday())
+    }
+
+    @Test
+    fun `eventTextExtractor does not treat decimal prices as times`() {
+        val ref = CalDate(2026, 12, 29)
+        val priceDraft = EventTextExtractor.extractFromText(
+            rawText = "Kino am 14.01.2027 12.50 EUR",
+            referenceDate = ref
+        )
+        assertTrue(priceDraft.isAllDay)
+
+        val dotTimeDraft = EventTextExtractor.extractFromText(
+            rawText = "Kino am 14.01.2027 14.30 Uhr",
+            referenceDate = ref
+        )
+        assertFalse(dotTimeDraft.isAllDay)
+        assertEquals(CalTime(14, 30), CalTime.fromEpochMillis(dotTimeDraft.startMillis))
+    }
+
+    @Test
+    fun `ics parses recurrenceId skips RELATED=END alarm and distinguishes P1M from PT15M`() {
+        val ics = """
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            BEGIN:VEVENT
+            UID:series-exc-1
+            DTSTART:20261215T090000Z
+            DURATION:PT1H
+            SUMMARY:Master
+            BEGIN:VALARM
+            ACTION:DISPLAY
+            TRIGGER;RELATED=END:-PT5M
+            END:VALARM
+            BEGIN:VALARM
+            ACTION:DISPLAY
+            TRIGGER:-P1M
+            END:VALARM
+            END:VEVENT
+            BEGIN:VEVENT
+            UID:series-exc-1
+            RECURRENCE-ID:20261222T090000Z
+            DTSTART:20261222T110000Z
+            DURATION:PT1H
+            SUMMARY:Moved Exception
+            END:VEVENT
+            END:VCALENDAR
+        """.trimIndent()
+
+        val parsed = ICalendarCodec.parseVEvents(ics)
+        assertEquals(2, parsed.size)
+        val master = parsed.firstOrNull { it.recurrenceId.isBlank() }
+        val exception = parsed.firstOrNull { it.recurrenceId.isNotBlank() }
+        assertEquals("Master", master?.title)
+        assertEquals("Moved Exception", exception?.title)
+        assertEquals("20261222T090000Z", exception?.recurrenceId)
+        // P1M = ~30 days (43200 min), NOT 15 minutes; RELATED=END alarm was skipped
+        assertEquals(43200, master?.reminderMinutes)
+    }
+
+    @Test
+    fun `recurrence expander supports multi-day weekly lookback high COUNT and invalid COUNT`() {
+        val lookup = mapOf(1L to ("Arbeit" to 0xFF0A84FFL))
+        // Multi-day weekly event starting Friday 2026-12-04 and ending Sunday 2026-12-06
+        val weekendTrip = EventEntity(
+            id = 601L,
+            calendarId = 1L,
+            uid = "weekend-weekly",
+            title = "Wochenende",
+            startMillis = CalDate(2026, 12, 4).toEpochMillis(0, 0),
+            endMillis = CalDate(2026, 12, 6).toEpochMillis(23, 59),
+            isAllDay = true,
+            recurrenceRule = "FREQ=WEEKLY"
+        )
+        // Querying Sunday 2026-12-13 alone must still include the 2026-12-11..13 occurrence
+        val singleDayOccs = EventRecurrenceExpander.expandEventsForRange(
+            events = listOf(weekendTrip),
+            calendarLookup = lookup,
+            rangeStart = CalDate(2026, 12, 13),
+            rangeEnd = CalDate(2026, 12, 13)
+        )
+        assertEquals(1, singleDayOccs.size)
+
+        // Invalid COUNT=abc should still allow fast-forwarding far into the future
+        val invalidCountDaily = EventEntity(
+            id = 602L,
+            calendarId = 1L,
+            uid = "invalid-count",
+            title = "Täglich",
+            startMillis = CalDate(2015, 1, 1).toEpochMillis(9, 0),
+            endMillis = CalDate(2015, 1, 1).toEpochMillis(10, 0),
+            recurrenceRule = "FREQ=DAILY;COUNT=abc"
+        )
+        val futureOccs = EventRecurrenceExpander.expandEventsForRange(
+            events = listOf(invalidCountDaily),
+            calendarLookup = lookup,
+            rangeStart = CalDate(2026, 12, 1),
+            rangeEnd = CalDate(2026, 12, 2)
+        )
+        assertEquals(2, futureOccs.size)
+
+        // Explicit COUNT > 2000 must continue counting past 2000
+        val highCountDaily = EventEntity(
+            id = 603L,
+            calendarId = 1L,
+            uid = "high-count",
+            title = "Lange Serie",
+            startMillis = CalDate(2020, 1, 1).toEpochMillis(8, 0),
+            endMillis = CalDate(2020, 1, 1).toEpochMillis(8, 30),
+            recurrenceRule = "FREQ=DAILY;COUNT=2600"
+        )
+        val highCountOccs = EventRecurrenceExpander.expandEventsForRange(
+            events = listOf(highCountDaily),
+            calendarLookup = lookup,
+            rangeStart = CalDate(2026, 12, 1),
+            rangeEnd = CalDate(2026, 12, 3)
+        )
+        assertEquals(3, highCountOccs.size)
+    }
+
+    @Test
+    fun `shiftRRuleUntil shifts date-only and UTC timestamp UNTIL values`() {
+        assertEquals(
+            "FREQ=WEEKLY;UNTIL=20270102",
+            CalendarViewModel.shiftRRuleUntil("FREQ=WEEKLY;UNTIL=20261230", 3)
+        )
+        assertEquals(
+            "FREQ=DAILY;UNTIL=20270102T235959Z;INTERVAL=2",
+            CalendarViewModel.shiftRRuleUntil("FREQ=DAILY;UNTIL=20261230T235959Z;INTERVAL=2", 3)
+        )
+        assertEquals(
+            "FREQ=WEEKLY;UNTIL=20261230",
+            CalendarViewModel.shiftRRuleUntil("FREQ=WEEKLY;UNTIL=20261230", 0)
+        )
+    }
+
+    @Test
+    fun `isLikelyPhoneNumber rejects ISO dates while accepting real phone numbers`() {
+        assertFalse(isLikelyPhoneNumber("2026-12-31"))
+        assertFalse(isLikelyPhoneNumber("2026/12/31"))
+        assertTrue(isLikelyPhoneNumber("+49 30 1234567"))
+        assertTrue(isLikelyPhoneNumber("0170-1234567"))
+    }
+
+    @Test
+    fun `offlineBackupCodec preserves updatedAt timestamp`() {
+        val payload = BackupPayload(
+            version = BackupPayload.CURRENT_VERSION,
+            exportedAt = 1_700_000_000_000L,
+            preferences = BackupPreferences(
+                themePreference = ThemePreference.DARK.name,
+                firstDayMonday = true,
+                showWeekNumbers = false,
+                defaultDurationMinutes = 60,
+                defaultReminderMinutes = null,
+                monthSplitMode = false,
+                holidayRegion = HolidayRegion.NONE.name,
+                holidaysVisible = false,
+                calDavSyncIntervalHours = 0
+            ),
+            calendars = listOf(
+                BackupCalendar(
+                    name = "Test",
+                    colorHex = 0xFF0A84FFL,
+                    isVisible = true,
+                    events = listOf(
+                        BackupEvent(
+                            uid = "u-1",
+                            title = "A",
+                            location = "",
+                            description = "",
+                            startMillis = CalDate(2026, 12, 1).toEpochMillis(10, 0),
+                            endMillis = CalDate(2026, 12, 1).toEpochMillis(11, 0),
+                            isAllDay = false,
+                            recurrenceRule = "",
+                            exDates = "",
+                            reminderMinutes = null,
+                            updatedAt = 1_765_000_000_123L
+                        )
+                    )
+                )
+            )
+        )
+        val decoded = OfflineBackupCodec.decode(OfflineBackupCodec.encode(payload)).getOrThrow()
+        assertEquals(1_765_000_000_123L, decoded.calendars.first().events.first().updatedAt)
     }
 }
