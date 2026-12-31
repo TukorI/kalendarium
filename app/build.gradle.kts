@@ -9,7 +9,7 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.kalender.fdkzqv"
+    applicationId = "de.kalendarium.app"
     minSdk = 24
     targetSdk = 37
     versionCode = 1

@@ -63,6 +63,7 @@ Es werden keine Tracking-, Standort-, Kontakt- oder Speicher-Berechtigungen ange
 ## F-Droid & IzzyOnDroid
 
 Das Repository erfüllt alle Anforderungen für **F-Droid** und **IzzyOnDroid**:
+- **Paket-ID (`applicationId`):** `de.kalendarium.app`
 - Vollständige **Fastlane-Metadaten** unter `fastlane/metadata/android/` (`de-DE` & `en-US`, inkl. Icon, Feature-Grafik, Screenshots und Changelogs).
 - `dependenciesInfo { includeInApk = false; includeInBundle = false }` deaktiviert proprietäre Play-Metadaten für reproduzierbare Builds.
 - Keine proprietären Plugins, keine binären Blobs, keine Google Play Services.
@@ -82,7 +83,7 @@ Das Repository erfüllt alle Anforderungen für **F-Droid** und **IzzyOnDroid**:
 ```
 
 ### GitHub Actions (Release für IzzyOnDroid)
-Der Workflow `.github/workflows/android-release.yml` führt bei jedem Push Unit-Tests aus, baut Debug-APKs und erstellt bei einem Git-Tag (z. B. `v1.0.0`) automatisch ein GitHub Release mit signierter Release-APK (sofern `KEYSTORE_BASE64`, `STORE_PASSWORD` und `KEY_PASSWORD` als Repository-Secrets hinterlegt sind).
+Der Workflow `.github/workflows/android-release.yml` führt bei jedem Push Unit-Tests aus, baut Debug-APKs und erstellt bei einem Git-Tag (z. B. `v1.0.0`) automatisch ein GitHub Release mit der offiziell signierten Release-APK (dafür müssen `KEYSTORE_BASE64`, `STORE_PASSWORD` und `KEY_PASSWORD` als Repository-Secrets hinterlegt sein).
 
 ---
 

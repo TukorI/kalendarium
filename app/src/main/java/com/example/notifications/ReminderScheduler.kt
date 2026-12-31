@@ -26,8 +26,8 @@ import kotlinx.coroutines.withContext
 object ReminderScheduler {
 
     const val CHANNEL_ID = "kalendarium_reminders"
-    const val ACTION_EVENT_REMINDER = "com.example.kalendarium.ACTION_EVENT_REMINDER"
-    const val ACTION_SNOOZE_REMINDER = "com.example.kalendarium.ACTION_SNOOZE_REMINDER"
+    const val ACTION_EVENT_REMINDER = "de.kalendarium.app.ACTION_EVENT_REMINDER"
+    const val ACTION_SNOOZE_REMINDER = "de.kalendarium.app.ACTION_SNOOZE_REMINDER"
     const val EXTRA_TITLE = "extra_title"
     const val EXTRA_SUBTITLE = "extra_subtitle"
     const val EXTRA_DATE_ISO = "extra_date_iso"

@@ -74,8 +74,8 @@
             android:name=".notifications.EventReminderReceiver"
             android:exported="false">
             <intent-filter>
-                <action android:name="com.example.kalendarium.ACTION_EVENT_REMINDER" />
-                <action android:name="com.example.kalendarium.ACTION_SNOOZE_REMINDER" />
+                <action android:name="de.kalendarium.app.ACTION_EVENT_REMINDER" />
+                <action android:name="de.kalendarium.app.ACTION_SNOOZE_REMINDER" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
