@@ -28,6 +28,7 @@ data class UserPreferences(
     val firstDayMonday: Boolean = true,
     val showWeekNumbers: Boolean = true,
     val defaultDurationMinutes: Int = 60,
+    val defaultReminderMinutes: Int? = null,
     val monthSplitMode: Boolean = true,
     val hiddenSystemCalendarIds: Set<Long> = emptySet(),
     val holidayRegion: HolidayRegion = HolidayRegion.NONE,
@@ -42,6 +43,7 @@ class PreferencesRepository(private val context: Context) {
         val FIRST_DAY_MONDAY = booleanPreferencesKey("first_day_monday")
         val SHOW_WEEK_NUMBERS = booleanPreferencesKey("show_week_numbers")
         val DEFAULT_DURATION = intPreferencesKey("default_duration_minutes")
+        val DEFAULT_REMINDER = intPreferencesKey("default_reminder_minutes")
         val MONTH_SPLIT_MODE = booleanPreferencesKey("month_split_mode")
         val HIDDEN_SYS_CALS = stringSetPreferencesKey("hidden_system_calendar_ids")
         val HOLIDAY_REGION = stringPreferencesKey("holiday_region")
@@ -65,6 +67,7 @@ class PreferencesRepository(private val context: Context) {
             firstDayMonday = prefs[Keys.FIRST_DAY_MONDAY] ?: true,
             showWeekNumbers = prefs[Keys.SHOW_WEEK_NUMBERS] ?: true,
             defaultDurationMinutes = prefs[Keys.DEFAULT_DURATION] ?: 60,
+            defaultReminderMinutes = prefs[Keys.DEFAULT_REMINDER]?.takeIf { it >= 0 },
             monthSplitMode = prefs[Keys.MONTH_SPLIT_MODE] ?: true,
             hiddenSystemCalendarIds = hiddenIds,
             holidayRegion = holidayRegion,
@@ -89,6 +92,16 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setDefaultDurationMinutes(minutes: Int) {
         context.dataStore.edit { it[Keys.DEFAULT_DURATION] = minutes }
+    }
+
+    suspend fun setDefaultReminderMinutes(minutes: Int?) {
+        context.dataStore.edit { prefs ->
+            if (minutes == null || minutes < 0) {
+                prefs.remove(Keys.DEFAULT_REMINDER)
+            } else {
+                prefs[Keys.DEFAULT_REMINDER] = minutes
+            }
+        }
     }
 
     suspend fun setMonthSplitMode(split: Boolean) {
@@ -117,5 +130,24 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setCalDavSyncIntervalHours(hours: Int) {
         context.dataStore.edit { it[Keys.CALDAV_SYNC_INTERVAL_HOURS] = hours.coerceAtLeast(0) }
+    }
+
+    suspend fun applyBackupPreferences(restored: UserPreferences) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.THEME] = restored.themePreference.name
+            prefs[Keys.FIRST_DAY_MONDAY] = restored.firstDayMonday
+            prefs[Keys.SHOW_WEEK_NUMBERS] = restored.showWeekNumbers
+            prefs[Keys.DEFAULT_DURATION] = restored.defaultDurationMinutes
+            val rem = restored.defaultReminderMinutes
+            if (rem == null || rem < 0) {
+                prefs.remove(Keys.DEFAULT_REMINDER)
+            } else {
+                prefs[Keys.DEFAULT_REMINDER] = rem
+            }
+            prefs[Keys.MONTH_SPLIT_MODE] = restored.monthSplitMode
+            prefs[Keys.HOLIDAY_REGION] = restored.holidayRegion.name
+            prefs[Keys.HOLIDAYS_VISIBLE] = restored.holidaysVisible
+            prefs[Keys.CALDAV_SYNC_INTERVAL_HOURS] = restored.calDavSyncIntervalHours.coerceAtLeast(0)
+        }
     }
 }

@@ -1,14 +1,9 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -31,8 +26,12 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Cake
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CalendarViewDay
 import androidx.compose.material.icons.rounded.CalendarViewMonth
 import androidx.compose.material.icons.rounded.CalendarViewWeek
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -69,14 +68,14 @@ fun KalendariumTopBar(
     visibleYear: Int,
     monthSplitMode: Boolean,
     onBackClick: () -> Unit,
-    onToggleWeekView: () -> Unit,
-    onToggleMonthSplit: () -> Unit,
+    onSelectViewMode: (CalendarViewMode, Boolean?) -> Unit,
     onSearchClick: () -> Unit,
     onAddEventClick: () -> Unit,
     onAddBirthdayClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val ext = LocalKalenderColors.current
+    var showViewMenu by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
 
     Surface(
@@ -148,7 +147,7 @@ fun KalendariumTopBar(
                             )
                         }
                     }
-                    CalendarViewMode.WEEK -> {
+                    CalendarViewMode.WEEK, CalendarViewMode.AGENDA -> {
                         val interaction = remember { MutableInteractionSource() }
                         Row(
                             modifier = Modifier
@@ -161,7 +160,7 @@ fun KalendariumTopBar(
                                     onClick = onBackClick
                                 )
                                 .padding(horizontal = 6.dp, vertical = 10.dp)
-                                .testTag("nav_back_month_from_week"),
+                                .testTag("nav_back_month_from_${mode.name.lowercase()}"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -180,7 +179,16 @@ fun KalendariumTopBar(
                     }
                     CalendarViewMode.DAY -> {
                         val interaction = remember { MutableInteractionSource() }
-                        val backToWeek = dayReturnMode == CalendarViewMode.WEEK
+                        val backLabel = when (dayReturnMode) {
+                            CalendarViewMode.WEEK -> stringResource(R.string.week_view_label)
+                            CalendarViewMode.AGENDA -> stringResource(R.string.agenda_view_label)
+                            else -> month.monthNameShort()
+                        }
+                        val backCd = when (dayReturnMode) {
+                            CalendarViewMode.WEEK -> stringResource(R.string.cd_to_week_view)
+                            CalendarViewMode.AGENDA -> stringResource(R.string.cd_to_agenda_view)
+                            else -> stringResource(R.string.cd_to_month_view)
+                        }
                         Row(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -197,14 +205,12 @@ fun KalendariumTopBar(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                contentDescription = stringResource(
-                                    if (backToWeek) R.string.cd_to_week_view else R.string.cd_to_month_view
-                                ),
+                                contentDescription = backCd,
                                 tint = ext.accentRed,
                                 modifier = Modifier.size(26.dp)
                             )
                             Text(
-                                text = if (backToWeek) stringResource(R.string.week_view_label) else month.monthNameShort(),
+                                text = backLabel,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = ext.accentRed,
                                 fontWeight = FontWeight.Medium
@@ -214,63 +220,92 @@ fun KalendariumTopBar(
                 }
             }
 
-            // Right: Toolbar Actions (Week View toggle, Split toggle, Search, Add)
+            // Right: Unified View Mode Switcher, Search, Add
             Row(
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AnimatedVisibility(
-                    visible = viewMode == CalendarViewMode.MONTH || viewMode == CalendarViewMode.WEEK || viewMode == CalendarViewMode.DAY,
-                    enter = fadeIn(tween(180)) + expandHorizontally(KalendariumMotion.snappySpring()),
-                    exit = fadeOut(tween(130)) + shrinkHorizontally(KalendariumMotion.snappySpring())
-                ) {
+                Box {
+                    val activeViewIcon = when (viewMode) {
+                        CalendarViewMode.WEEK -> Icons.Rounded.CalendarViewWeek
+                        CalendarViewMode.AGENDA -> Icons.AutoMirrored.Rounded.ViewList
+                        CalendarViewMode.DAY -> Icons.Rounded.CalendarViewDay
+                        CalendarViewMode.YEAR -> Icons.Rounded.GridView
+                        CalendarViewMode.MONTH -> if (monthSplitMode) {
+                            Icons.Rounded.CalendarMonth
+                        } else {
+                            Icons.Rounded.CalendarViewMonth
+                        }
+                    }
                     IconButton(
-                        onClick = onToggleWeekView,
-                        modifier = Modifier.testTag("toggle_week_view_button")
+                        onClick = { showViewMenu = true },
+                        modifier = Modifier.testTag("view_mode_menu_button")
                     ) {
                         Icon(
-                            imageVector = if (viewMode == CalendarViewMode.WEEK) {
-                                Icons.Rounded.CalendarViewMonth
-                            } else {
-                                Icons.Rounded.CalendarViewWeek
-                            },
-                            contentDescription = if (viewMode == CalendarViewMode.WEEK) {
-                                stringResource(R.string.cd_to_month_view)
-                            } else {
-                                stringResource(R.string.cd_to_week_view)
-                            },
+                            imageVector = activeViewIcon,
+                            contentDescription = stringResource(R.string.cd_view_mode),
                             tint = ext.accentRed,
                             modifier = Modifier.size(23.dp)
                         )
                     }
-                }
-                AnimatedVisibility(
-                    visible = viewMode == CalendarViewMode.MONTH,
-                    enter = fadeIn(tween(180)) + expandHorizontally(KalendariumMotion.snappySpring()),
-                    exit = fadeOut(tween(130)) + shrinkHorizontally(KalendariumMotion.snappySpring())
-                ) {
-                    IconButton(
-                        onClick = onToggleMonthSplit,
-                        modifier = Modifier.testTag("toggle_split_mode_button")
+                    DropdownMenu(
+                        expanded = showViewMenu,
+                        onDismissRequest = { showViewMenu = false }
                     ) {
-                        AnimatedContent(
-                            targetState = monthSplitMode,
-                            transitionSpec = {
-                                (scaleIn(initialScale = 0.8f, animationSpec = KalendariumMotion.snappySpring()) + fadeIn(tween(150))) togetherWith
-                                    (scaleOut(targetScale = 0.8f, animationSpec = tween(120)) + fadeOut(tween(120)))
-                            },
-                            label = "split_icon"
-                        ) { isSplit ->
-                            Icon(
-                                imageVector = if (isSplit) {
-                                    Icons.Rounded.CalendarViewMonth
-                                } else {
-                                    Icons.AutoMirrored.Rounded.ViewList
-                                },
-                                contentDescription = stringResource(R.string.cd_toggle_month_split),
-                                tint = ext.accentRed,
-                                modifier = Modifier.size(23.dp)
-                            )
-                        }
+                        ViewModeMenuItem(
+                            label = stringResource(R.string.view_month_split),
+                            icon = Icons.Rounded.CalendarMonth,
+                            selected = viewMode == CalendarViewMode.MONTH && monthSplitMode,
+                            accent = ext.accentRed,
+                            testTag = "view_opt_month_split",
+                            onClick = {
+                                showViewMenu = false
+                                onSelectViewMode(CalendarViewMode.MONTH, true)
+                            }
+                        )
+                        ViewModeMenuItem(
+                            label = stringResource(R.string.view_month_grid),
+                            icon = Icons.Rounded.CalendarViewMonth,
+                            selected = viewMode == CalendarViewMode.MONTH && !monthSplitMode,
+                            accent = ext.accentRed,
+                            testTag = "view_opt_month_grid",
+                            onClick = {
+                                showViewMenu = false
+                                onSelectViewMode(CalendarViewMode.MONTH, false)
+                            }
+                        )
+                        ViewModeMenuItem(
+                            label = stringResource(R.string.view_week),
+                            icon = Icons.Rounded.CalendarViewWeek,
+                            selected = viewMode == CalendarViewMode.WEEK,
+                            accent = ext.accentRed,
+                            testTag = "view_opt_week",
+                            onClick = {
+                                showViewMenu = false
+                                onSelectViewMode(CalendarViewMode.WEEK, null)
+                            }
+                        )
+                        ViewModeMenuItem(
+                            label = stringResource(R.string.view_agenda),
+                            icon = Icons.AutoMirrored.Rounded.ViewList,
+                            selected = viewMode == CalendarViewMode.AGENDA,
+                            accent = ext.accentRed,
+                            testTag = "view_opt_agenda",
+                            onClick = {
+                                showViewMenu = false
+                                onSelectViewMode(CalendarViewMode.AGENDA, null)
+                            }
+                        )
+                        ViewModeMenuItem(
+                            label = stringResource(R.string.view_year),
+                            icon = Icons.Rounded.GridView,
+                            selected = viewMode == CalendarViewMode.YEAR,
+                            accent = ext.accentRed,
+                            testTag = "view_opt_year",
+                            onClick = {
+                                showViewMenu = false
+                                onSelectViewMode(CalendarViewMode.YEAR, null)
+                            }
+                        )
                     }
                 }
                 IconButton(
@@ -326,4 +361,44 @@ fun KalendariumTopBar(
             }
         }
     }
+}
+
+@Composable
+private fun ViewModeMenuItem(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    accent: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    DropdownMenuItem(
+        leadingIcon = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+        },
+        trailingIcon = if (selected) {
+            {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        } else null,
+        text = {
+            Text(
+                text = label,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) accent else MaterialTheme.colorScheme.onSurface
+            )
+        },
+        onClick = onClick,
+        modifier = Modifier.testTag(testTag)
+    )
 }

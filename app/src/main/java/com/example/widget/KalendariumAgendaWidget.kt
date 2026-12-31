@@ -87,10 +87,19 @@ class KalendariumAgendaWidget : AppWidgetProvider() {
                                     today.plusDays(1) -> if (en) "Tomorrow" else "Morgen"
                                     else -> "${occ.occurrenceDate.weekdayShort()}, ${occ.occurrenceDate.formatGermanShort()}"
                                 }
-                                val timePart = if (occ.event.isAllDay) {
-                                    if (en) "All day" else "Ganztägig"
-                                } else {
-                                    CalTime.fromEpochMillis(occ.startMillis).format24h()
+                                val dayStartMs = occ.occurrenceDate.toEpochMillis(0, 0)
+                                val dayEndMs = occ.occurrenceDate.plusDays(1).toEpochMillis(0, 0)
+                                val startsBefore = occ.startMillis < dayStartMs
+                                val endsAtOrAfter = occ.endMillis >= dayEndMs
+                                val timePart = when {
+                                    occ.event.isAllDay || (startsBefore && endsAtOrAfter) ->
+                                        if (en) "All day" else "Ganztägig"
+                                    startsBefore ->
+                                        "→ ${CalTime.fromEpochMillis(occ.endMillis).format24h()}"
+                                    endsAtOrAfter ->
+                                        "${CalTime.fromEpochMillis(occ.startMillis).format24h()} →"
+                                    else ->
+                                        CalTime.fromEpochMillis(occ.startMillis).format24h()
                                 }
                                 views.setTextViewText(metaId, "$dayPrefix · $timePart")
                                 views.setInt(barIds[idx], "setBackgroundColor", occ.calendarColorHex.toInt())

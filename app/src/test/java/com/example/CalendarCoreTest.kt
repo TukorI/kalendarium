@@ -1,10 +1,17 @@
 package com.example
 
 import com.example.data.CalendarRepository
+import com.example.data.backup.BackupCalendar
+import com.example.data.backup.BackupEvent
+import com.example.data.backup.BackupPayload
+import com.example.data.backup.BackupPreferences
+import com.example.data.backup.OfflineBackupCodec
 import com.example.data.caldav.CalDavClient
 import com.example.data.caldav.CalDavException
 import com.example.data.caldav.ICalendarCodec
 import com.example.data.local.EventEntity
+import com.example.data.local.ThemePreference
+import com.example.data.local.UserPreferences
 import com.example.domain.CalDate
 import com.example.domain.CalTime
 import com.example.domain.CalendarSource
@@ -22,6 +29,10 @@ import com.example.domain.UnifiedOccurrence
 import com.example.domain.birthYear
 import com.example.domain.formatDisplayTitle
 import com.example.domain.isBirthday
+import com.example.notifications.ReminderScheduler
+import com.example.ui.CalendarViewModel
+import com.example.ui.screens.buildAgendaSections
+import com.example.ui.screens.computeWeekDragTarget
 import com.example.ui.screens.layoutDayTimedOccurrences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -880,5 +891,261 @@ class CalendarCoreTest {
         )
         assertEquals(1, tailOnly.size)
         assertEquals(secondDay, tailOnly.first().occurrenceDate)
+    }
+
+    @Test
+    fun `ics falls back to second VALARM when first trigger is positive`() {
+        val ics = """
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            BEGIN:VEVENT
+            UID:multi-alarm-1
+            DTSTART:20261229T100000Z
+            DTEND:20261229T110000Z
+            SUMMARY:Doppel-Alarm
+            BEGIN:VALARM
+            ACTION:DISPLAY
+            TRIGGER:+PT10M
+            END:VALARM
+            BEGIN:VALARM
+            ACTION:DISPLAY
+            TRIGGER:-PT15M
+            END:VALARM
+            END:VEVENT
+            END:VCALENDAR
+        """.trimIndent()
+
+        val parsed = ICalendarCodec.parseVEvents(ics).first()
+        assertEquals(15, parsed.reminderMinutes)
+    }
+
+    @Test
+    fun `calDate toEpochMillis resolves nonexistent DST spring-forward hour without crashing`() {
+        val berlin = TimeZone.getTimeZone("Europe/Berlin")
+        // 2026-03-29 02:30 does not exist in Europe/Berlin (clocks jump 02:00 -> 03:00)
+        val millis = CalDate(2026, 3, 29).toEpochMillis(2, 30, berlin)
+        assertEquals(CalDate(2026, 3, 29), CalDate.fromEpochMillis(millis, berlin))
+        assertEquals(CalTime(3, 30), CalTime.fromEpochMillis(millis, berlin))
+    }
+
+    @Test
+    fun `eventTextExtractor extracts colon time range followed by sentence period`() {
+        val ref = CalDate(2026, 12, 29)
+        val draft = EventTextExtractor.extractFromText(
+            rawText = "Meeting am 14.01.2027 von 10:00 - 11:30.",
+            referenceDate = ref
+        )
+        assertFalse(draft.isAllDay)
+        assertEquals(CalDate(2027, 1, 14), CalDate.fromEpochMillis(draft.startMillis))
+        assertEquals(CalTime(10, 0), CalTime.fromEpochMillis(draft.startMillis))
+        assertEquals(CalTime(11, 30), CalTime.fromEpochMillis(draft.endMillis))
+    }
+
+    @Test
+    fun `reminderScheduler computeSnoozeTriggerMillis adds bounded minutes`() {
+        val base = 1_700_000_000_000L
+        assertEquals(base + 15 * 60_000L, ReminderScheduler.computeSnoozeTriggerMillis(base, 15))
+        assertEquals(base + 60 * 60_000L, ReminderScheduler.computeSnoozeTriggerMillis(base, 60))
+        // Clamps out-of-range inputs safely
+        assertEquals(base + 1 * 60_000L, ReminderScheduler.computeSnoozeTriggerMillis(base, 0))
+        assertEquals(base + 24 * 60 * 60_000L, ReminderScheduler.computeSnoozeTriggerMillis(base, 5000))
+    }
+
+    @Test
+    fun `computeWeekDragTarget snaps 15m vertically clamps days and respects BYDAY lock`() {
+        // Move +2 columns right and +45 min down (hourHeightPx = 100 -> 75px = 45m)
+        val res = computeWeekDragTarget(
+            originDayIndex = 1,
+            originStartMinutes = 9 * 60,
+            dragDeltaX = 195f,
+            dragDeltaY = 75f,
+            colWidthPx = 100f,
+            hourHeightPx = 100f,
+            allowDayShift = true
+        )
+        assertEquals(3, res.targetDayIndex)
+        assertEquals(9 * 60 + 45, res.targetStartMinutes)
+
+        // Clamps beyond week bounds and day bounds
+        val clamped = computeWeekDragTarget(
+            originDayIndex = 5,
+            originStartMinutes = 23 * 60,
+            dragDeltaX = 500f,
+            dragDeltaY = 400f,
+            colWidthPx = 100f,
+            hourHeightPx = 100f,
+            allowDayShift = true
+        )
+        assertEquals(6, clamped.targetDayIndex)
+        assertEquals(23 * 60 + 45, clamped.targetStartMinutes)
+
+        // BYDAY recurring events lock horizontal column shift while allowing vertical time drag
+        val lockedDay = computeWeekDragTarget(
+            originDayIndex = 2,
+            originStartMinutes = 10 * 60,
+            dragDeltaX = 300f,
+            dragDeltaY = -50f,
+            colWidthPx = 100f,
+            hourHeightPx = 100f,
+            allowDayShift = false
+        )
+        assertEquals(2, lockedDay.targetDayIndex)
+        assertEquals(9 * 60 + 30, lockedDay.targetStartMinutes)
+    }
+
+    @Test
+    fun `buildAgendaSections includes anchor day emits month banners and filters out of range`() {
+        val anchor = CalDate(2026, 12, 30)
+        val jan2 = CalDate(2027, 1, 2)
+        val feb10 = CalDate(2027, 2, 10)
+        val pastDay = CalDate(2026, 12, 20)
+
+        fun makeOcc(id: String, date: CalDate): UnifiedOccurrence {
+            val ev = UnifiedEvent(
+                id = id,
+                unifiedCalendarId = "room_1",
+                uid = id,
+                title = "Event $id",
+                location = "",
+                description = "",
+                startMillis = date.toEpochMillis(10, 0),
+                endMillis = date.toEpochMillis(11, 0),
+                isAllDay = false,
+                recurrenceRule = "",
+                pendingSyncAction = "SYNCED",
+                source = CalendarSource.LOCAL
+            )
+            return UnifiedOccurrence(
+                event = ev,
+                occurrenceDate = date,
+                startMillis = ev.startMillis,
+                endMillis = ev.endMillis,
+                calendarColorHex = 0xFF0A84FFL,
+                calendarName = "Persönlich"
+            )
+        }
+
+        val sections = buildAgendaSections(
+            anchorDate = anchor,
+            daysAhead = 30,
+            occurrences = listOf(
+                makeOcc("past", pastDay),
+                makeOcc("jan", jan2),
+                makeOcc("too_far", feb10)
+            )
+        )
+
+        // Anchor day (empty) + Jan 2 (inside 30d window); past and feb10 excluded
+        assertEquals(listOf(anchor, jan2), sections.map { it.date })
+        assertTrue(sections[0].occurrences.isEmpty())
+        assertTrue(sections[0].showMonthBanner)
+        assertEquals(1, sections[1].occurrences.size)
+        assertTrue(sections[1].showMonthBanner)
+    }
+
+    @Test
+    fun `offlineBackupCodec roundtrips calendars pre-1970 birthdays escapes and preferences`() {
+        val prefs = UserPreferences(
+            themePreference = ThemePreference.LIGHT,
+            firstDayMonday = false,
+            showWeekNumbers = false,
+            defaultDurationMinutes = 45,
+            defaultReminderMinutes = 30,
+            monthSplitMode = false,
+            hiddenSystemCalendarIds = setOf(42L),
+            holidayRegion = HolidayRegion.DE_BY,
+            holidaysVisible = true,
+            calDavSyncIntervalHours = 6
+        )
+        val pre1970Start = CalDate(1965, 5, 10).toEpochMillis(0, 0)
+        val pre1970End = CalDate(1965, 5, 10).toEpochMillis(23, 59)
+        assertTrue(pre1970Start < 0L)
+
+        val payload = BackupPayload(
+            version = BackupPayload.CURRENT_VERSION,
+            exportedAt = 1_798_700_000_000L,
+            preferences = BackupPreferences.fromUserPreferences(prefs),
+            calendars = listOf(
+                BackupCalendar(
+                    name = "Privat & \"Familie\"",
+                    colorHex = 0xFF30D158L,
+                    isVisible = true,
+                    events = listOf(
+                        BackupEvent(
+                            uid = "uid-1",
+                            title = "Oma Geburtstag 🎂",
+                            location = "München\\Zentrum",
+                            description = "Zeile 1\nZeile 2\tTab",
+                            startMillis = pre1970Start,
+                            endMillis = pre1970End,
+                            isAllDay = true,
+                            recurrenceRule = "FREQ=YEARLY",
+                            exDates = "2025-05-10",
+                            reminderMinutes = 1440
+                        ),
+                        BackupEvent(
+                            uid = "uid-2",
+                            title = "Kein Alarm",
+                            location = "",
+                            description = "",
+                            startMillis = CalDate(2027, 1, 15).toEpochMillis(14, 0),
+                            endMillis = CalDate(2027, 1, 15).toEpochMillis(15, 0),
+                            isAllDay = false,
+                            recurrenceRule = "",
+                            exDates = "",
+                            reminderMinutes = null
+                        )
+                    )
+                )
+            )
+        )
+
+        val encoded = OfflineBackupCodec.encode(payload)
+        assertFalse(encoded.contains("password", ignoreCase = true))
+
+        val decoded = OfflineBackupCodec.decode(encoded).getOrThrow()
+        assertEquals(BackupPayload.CURRENT_VERSION, decoded.version)
+        assertEquals(1, decoded.calendars.size)
+        val cal = decoded.calendars.first()
+        assertEquals("Privat & \"Familie\"", cal.name)
+        assertEquals(0xFF30D158L, cal.colorHex)
+        assertEquals(2, cal.events.size)
+
+        val restoredBday = cal.events[0]
+        assertEquals("Oma Geburtstag 🎂", restoredBday.title)
+        assertEquals("München\\Zentrum", restoredBday.location)
+        assertEquals("Zeile 1\nZeile 2\tTab", restoredBday.description)
+        assertEquals(pre1970Start, restoredBday.startMillis)
+        assertEquals(1440, restoredBday.reminderMinutes)
+        assertEquals("2025-05-10", restoredBday.exDates)
+        assertNull(cal.events[1].reminderMinutes)
+
+        // Restoring preferences keeps device-local hiddenSystemCalendarIds intact
+        val restoredPrefs = decoded.preferences.toUserPreferences(existingHiddenSystemIds = setOf(99L))
+        assertEquals(ThemePreference.LIGHT, restoredPrefs.themePreference)
+        assertFalse(restoredPrefs.firstDayMonday)
+        assertEquals(45, restoredPrefs.defaultDurationMinutes)
+        assertEquals(30, restoredPrefs.defaultReminderMinutes)
+        assertEquals(HolidayRegion.DE_BY, restoredPrefs.holidayRegion)
+        assertEquals(6, restoredPrefs.calDavSyncIntervalHours)
+        assertEquals(setOf(99L), restoredPrefs.hiddenSystemCalendarIds)
+    }
+
+    @Test
+    fun `offlineBackupCodec rejects foreign json unsupported version and trailing garbage`() {
+        assertTrue(OfflineBackupCodec.decode("""{"app":"OtherApp","version":1,"calendars":[]}""").isFailure)
+        assertTrue(OfflineBackupCodec.decode("""{"app":"Kalendarium","version":99,"calendars":[]}""").isFailure)
+        assertTrue(OfflineBackupCodec.decode("""{"app":"Kalendarium","version":1,"calendars":[]} trailing""").isFailure)
+        assertTrue(OfflineBackupCodec.decode("not json at all").isFailure)
+    }
+
+    @Test
+    fun `shiftExDates shifts valid ISO dates across year boundary and leaves unchanged when delta is zero`() {
+        assertEquals(
+            "2027-01-02,2027-01-09",
+            CalendarViewModel.shiftExDates("2026-12-30, 2027-01-06", 3)
+        )
+        assertEquals("2026-12-30", CalendarViewModel.shiftExDates("2026-12-30", 0))
+        assertEquals("", CalendarViewModel.shiftExDates("", 2))
     }
 }

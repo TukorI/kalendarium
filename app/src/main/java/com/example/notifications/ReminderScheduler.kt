@@ -27,14 +27,53 @@ object ReminderScheduler {
 
     const val CHANNEL_ID = "kalendarium_reminders"
     const val ACTION_EVENT_REMINDER = "com.example.kalendarium.ACTION_EVENT_REMINDER"
+    const val ACTION_SNOOZE_REMINDER = "com.example.kalendarium.ACTION_SNOOZE_REMINDER"
     const val EXTRA_TITLE = "extra_title"
     const val EXTRA_SUBTITLE = "extra_subtitle"
     const val EXTRA_DATE_ISO = "extra_date_iso"
     const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
+    const val EXTRA_SNOOZE_MINUTES = "extra_snooze_minutes"
 
     private const val PREFS_NAME = "kalendarium_scheduled_alarms"
     private const val KEY_CODES = "codes"
     private const val MAX_SCHEDULED_ALARMS = 64
+
+    fun computeSnoozeTriggerMillis(nowMillis: Long, snoozeMinutes: Int): Long =
+        nowMillis + snoozeMinutes.coerceIn(1, 24 * 60) * 60_000L
+
+    fun scheduleSnooze(
+        context: Context,
+        title: String,
+        subtitle: String,
+        dateIso: String?,
+        notificationId: Int,
+        snoozeMinutes: Int
+    ) {
+        val appContext = context.applicationContext
+        ensureNotificationChannel(appContext)
+        val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val triggerAt = computeSnoozeTriggerMillis(System.currentTimeMillis(), snoozeMinutes)
+        // Separate request code space from scheduled event reminders so unrelated edits never cancel a snooze
+        val snoozeRequestCode = notificationId xor 0x5A5A5A5A
+        val intent = Intent(appContext, EventReminderReceiver::class.java).apply {
+            action = ACTION_EVENT_REMINDER
+            putExtra(EXTRA_TITLE, title)
+            putExtra(EXTRA_SUBTITLE, subtitle)
+            if (!dateIso.isNullOrBlank()) {
+                putExtra(EXTRA_DATE_ISO, dateIso)
+            }
+            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+        }
+        val pi = PendingIntent.getBroadcast(
+            appContext,
+            snoozeRequestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        runCatching {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+        }
+    }
 
     fun ensureNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -59,36 +98,54 @@ object ReminderScheduler {
         }
     }
 
-    suspend fun rescheduleAll(context: Context) = withContext(Dispatchers.IO) {
+    suspend fun rescheduleAll(
+        context: Context,
+        cancelExisting: Boolean = true,
+        firedRequestCode: Int? = null
+    ) = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         ensureNotificationChannel(appContext)
         val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return@withContext
         val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-        // Cancel previously scheduled reminders
-        val oldCodes = prefs.getStringSet(KEY_CODES, emptySet()).orEmpty()
-        for (codeStr in oldCodes) {
-            val code = codeStr.toIntOrNull() ?: continue
-            val cancelIntent = Intent(appContext, EventReminderReceiver::class.java).apply {
-                action = ACTION_EVENT_REMINDER
-            }
-            val pi = PendingIntent.getBroadcast(
-                appContext,
-                code,
-                cancelIntent,
-                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
-            )
-            if (pi != null) {
-                alarmManager.cancel(pi)
-                pi.cancel()
+        val oldEntries = prefs.getStringSet(KEY_CODES, emptySet()).orEmpty()
+        if (cancelExisting) {
+            for (entry in oldEntries) {
+                val code = entry.substringBefore(':').toIntOrNull() ?: continue
+                val cancelIntent = Intent(appContext, EventReminderReceiver::class.java).apply {
+                    action = ACTION_EVENT_REMINDER
+                }
+                val pi = PendingIntent.getBroadcast(
+                    appContext,
+                    code,
+                    cancelIntent,
+                    PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+                )
+                if (pi != null) {
+                    alarmManager.cancel(pi)
+                    pi.cancel()
+                }
             }
         }
 
         val repo = CalendarRepository(AppDatabase.getInstance(appContext).calendarDao())
         val calendars = repo.getAllCalendarsOnce()
         val events = repo.getVisibleEventsWithReminders()
+        val now = System.currentTimeMillis()
+        val retainedEntries = if (cancelExisting) {
+            emptySet()
+        } else {
+            oldEntries.filter { entry ->
+                val code = entry.substringBefore(':').toIntOrNull()
+                val triggerTs = entry.substringAfter(':', "").toLongOrNull()
+                code != null &&
+                    code != firedRequestCode &&
+                    (triggerTs == null || triggerTs > now - 60_000L)
+            }.toSet()
+        }
+
         if (events.isEmpty()) {
-            prefs.edit().putStringSet(KEY_CODES, emptySet()).apply()
+            prefs.edit().putStringSet(KEY_CODES, retainedEntries).apply()
             return@withContext
         }
 
@@ -134,8 +191,11 @@ object ReminderScheduler {
             rangeEnd = rangeEnd
         )
 
-        val now = System.currentTimeMillis()
-        val newCodes = mutableSetOf<String>()
+        val newEntriesByCode = LinkedHashMap<Int, String>()
+        for (entry in retainedEntries) {
+            val code = entry.substringBefore(':').toIntOrNull() ?: continue
+            newEntriesByCode[code] = entry
+        }
 
         // Deduplicate multi-day event occurrences to only trigger on the occurrence start date
         val candidates = occurrences
@@ -187,10 +247,10 @@ object ReminderScheduler {
             )
             runCatching {
                 alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
-                newCodes.add(requestCode.toString())
+                newEntriesByCode[requestCode] = "$requestCode:$triggerAt"
             }
         }
 
-        prefs.edit().putStringSet(KEY_CODES, newCodes).apply()
+        prefs.edit().putStringSet(KEY_CODES, newEntriesByCode.values.toSet()).apply()
     }
 }

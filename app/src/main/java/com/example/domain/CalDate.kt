@@ -23,7 +23,6 @@ data class CalDate(
 
     fun toCalendar(hour: Int = 0, minute: Int = 0, timeZone: TimeZone = TimeZone.getDefault()): Calendar {
         return GregorianCalendar(timeZone).apply {
-            isLenient = false
             set(Calendar.YEAR, year)
             set(Calendar.MONTH, month - 1)
             set(Calendar.DAY_OF_MONTH, day)

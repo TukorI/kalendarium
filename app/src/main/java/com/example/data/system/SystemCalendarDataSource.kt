@@ -82,7 +82,7 @@ class SystemCalendarDataSource(private val context: Context) {
                 context.contentResolver.query(
                     CalendarContract.Calendars.CONTENT_URI,
                     projection,
-                    null,
+                    "${CalendarContract.Calendars.DELETED} != 1",
                     null,
                     "${CalendarContract.Calendars.ACCOUNT_NAME} ASC, ${CalendarContract.Calendars.CALENDAR_DISPLAY_NAME} ASC"
                 )?.use { cursor ->
@@ -340,23 +340,35 @@ class SystemCalendarDataSource(private val context: Context) {
                     }.let {
                         if (it < occStartDate) occStartDate else it
                     }
-                    val masterEvent = masterEventsById[sysEventId] ?: UnifiedEvent(
-                        id = "sys_$sysEventId",
-                        unifiedCalendarId = cal.id,
-                        uid = "sys-$sysEventId",
-                        title = cursor.getString(titleIdx)?.takeIf { it.isNotBlank() }
-                            ?: if (CalDate.isEnglishLocale()) "Untitled" else "Ohne Titel",
-                        location = cursor.getString(locIdx).orEmpty(),
-                        description = cursor.getString(descIdx).orEmpty(),
-                        startMillis = startMillis,
-                        endMillis = endMillis,
-                        isAllDay = isAllDay,
-                        recurrenceRule = cursor.getString(rruleIdx).orEmpty().trim(),
-                        pendingSyncAction = SyncAction.SYNCED,
-                        source = CalendarSource.SYSTEM_DAVX5,
-                        systemEventId = sysEventId,
-                        isReadOnly = cal.isReadOnly
-                    )
+                    val instanceTitle = cursor.getString(titleIdx)?.takeIf { it.isNotBlank() }
+                    val instanceLoc = cursor.getString(locIdx)
+                    val instanceDesc = cursor.getString(descIdx)
+                    val existingMaster = masterEventsById[sysEventId]
+                    val masterEvent = if (existingMaster != null) {
+                        existingMaster.copy(
+                            title = instanceTitle ?: existingMaster.title,
+                            location = instanceLoc ?: existingMaster.location,
+                            description = instanceDesc ?: existingMaster.description
+                        )
+                    } else {
+                        UnifiedEvent(
+                            id = "sys_$sysEventId",
+                            unifiedCalendarId = cal.id,
+                            uid = "sys-$sysEventId",
+                            title = instanceTitle
+                                ?: if (CalDate.isEnglishLocale()) "Untitled" else "Ohne Titel",
+                            location = instanceLoc.orEmpty(),
+                            description = instanceDesc.orEmpty(),
+                            startMillis = startMillis,
+                            endMillis = endMillis,
+                            isAllDay = isAllDay,
+                            recurrenceRule = cursor.getString(rruleIdx).orEmpty().trim(),
+                            pendingSyncAction = SyncAction.SYNCED,
+                            source = CalendarSource.SYSTEM_DAVX5,
+                            systemEventId = sysEventId,
+                            isReadOnly = cal.isReadOnly
+                        )
+                    }
 
                     val clampedStart = if (occStartDate < rangeStart) rangeStart else occStartDate
                     val clampedEnd = if (occEndDate > rangeEnd) rangeEnd else occEndDate
@@ -539,7 +551,7 @@ class SystemCalendarDataSource(private val context: Context) {
             context.contentResolver.query(
                 CalendarContract.Calendars.CONTENT_URI,
                 projection,
-                null,
+                "${CalendarContract.Calendars.DELETED} != 1",
                 null,
                 null
             )?.use { cursor ->

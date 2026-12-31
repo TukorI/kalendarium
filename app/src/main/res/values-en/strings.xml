@@ -102,4 +102,26 @@
 
     <!-- Drag hint -->
     <string name="timeline_drag_hint">Long-press &amp; drag to reschedule</string>
+
+    <!-- Reminder Snooze -->
+    <string name="reminder_snooze_15m">+15 min</string>
+    <string name="reminder_snooze_60m">+1 hr</string>
+
+    <!-- Views & Agenda -->
+    <string name="agenda_view_label">Agenda</string>
+    <string name="cd_view_mode">Switch view</string>
+    <string name="cd_to_agenda_view">Switch to agenda view</string>
+    <string name="view_month_split">Month (Split)</string>
+    <string name="view_month_grid">Month (Grid)</string>
+    <string name="view_week">Week</string>
+    <string name="view_agenda">Agenda</string>
+    <string name="view_year">Year</string>
+
+    <!-- Default Reminder & Offline Backup -->
+    <string name="settings_default_reminder">Default reminder</string>
+    <string name="settings_section_backup">OFFLINE BACKUP</string>
+    <string name="settings_backup_export">Create backup (JSON)</string>
+    <string name="settings_backup_export_sub">Local calendars, events &amp; settings (no passwords)</string>
+    <string name="settings_backup_restore">Restore backup</string>
+    <string name="settings_backup_restore_sub">Load backup file and merge cleanly without duplicates</string>
 </resources>

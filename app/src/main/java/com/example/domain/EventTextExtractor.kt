@@ -10,6 +10,8 @@ data class SuggestedEventDraft(
     val endMillis: Long,
     val isAllDay: Boolean,
     val recurrenceRule: String = "",
+    val reminderMinutes: Int? = null,
+    val hasExplicitReminder: Boolean = false,
     val badgeText: String = "Terminvorschlag erkannt"
 )
 
@@ -185,7 +187,8 @@ object EventTextExtractor {
     private fun findTimeRange(text: String): Pair<CalTime, CalTime>? {
         for (m in TIME_RANGE_REGEX.findAll(text)) {
             val matchEnd = m.range.last + 1
-            if (matchEnd < text.length && text[matchEnd] == '.') continue
+            val usesDotSeparator = m.value.contains('.')
+            if (usesDotSeparator && matchEnd < text.length && text[matchEnd] == '.') continue
             val sh = m.groupValues[1].toIntOrNull() ?: continue
             val sm = m.groupValues[2].toIntOrNull() ?: continue
             val eh = m.groupValues[3].toIntOrNull() ?: continue

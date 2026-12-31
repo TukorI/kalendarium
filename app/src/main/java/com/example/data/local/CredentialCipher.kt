@@ -3,6 +3,7 @@ package com.example.data.local
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.example.domain.CalDate
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -51,9 +52,13 @@ object CredentialCipher {
 
     fun decrypt(payload: String): String {
         if (payload.isEmpty()) return ""
+        val en = CalDate.isEnglishLocale()
         val parts = payload.split(":", limit = 2)
         if (parts.size != 2) {
-            throw IllegalStateException("Gespeichertes Passwort hat ein ungültiges Format. Bitte CalDAV-Konto neu verbinden.")
+            throw IllegalStateException(
+                if (en) "Stored password has an invalid format. Please reconnect your CalDAV account."
+                else "Gespeichertes Passwort hat ein ungültiges Format. Bitte CalDAV-Konto neu verbinden."
+            )
         }
         return try {
             val iv = Base64.decode(parts[0], Base64.NO_WRAP)
@@ -64,7 +69,8 @@ object CredentialCipher {
             String(plainBytes, Charsets.UTF_8)
         } catch (e: Exception) {
             throw IllegalStateException(
-                "Gespeichertes Passwort konnte nicht entschlüsselt werden. Bitte CalDAV-Konto neu verbinden.",
+                if (en) "Stored password could not be decrypted. Please reconnect your CalDAV account."
+                else "Gespeichertes Passwort konnte nicht entschlüsselt werden. Bitte CalDAV-Konto neu verbinden.",
                 e
             )
         }

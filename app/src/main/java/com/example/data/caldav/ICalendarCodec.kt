@@ -36,7 +36,7 @@ object ICalendarCodec {
         var inEvent = false
         var subComponentDepth = 0
         var inValarm = false
-        var alarmTriggerRaw: String? = null
+        var parsedReminderMinutes: Int? = null
         val props = mutableListOf<Pair<String, String>>()
 
         for (line in unfolded) {
@@ -46,17 +46,16 @@ object ICalendarCodec {
                     inEvent = true
                     subComponentDepth = 0
                     inValarm = false
-                    alarmTriggerRaw = null
+                    parsedReminderMinutes = null
                     props.clear()
                 }
                 trimmed.equals("END:VEVENT", ignoreCase = true) -> {
                     if (inEvent) {
-                        val reminderMins = alarmTriggerRaw?.let { parseAlarmTriggerMinutes(it) }
-                        buildEvent(props, reminderMins)?.let { events.add(it) }
+                        buildEvent(props, parsedReminderMinutes)?.let { events.add(it) }
                         inEvent = false
                         subComponentDepth = 0
                         inValarm = false
-                        alarmTriggerRaw = null
+                        parsedReminderMinutes = null
                     }
                 }
                 inEvent && trimmed.equals("BEGIN:VALARM", ignoreCase = true) -> {
@@ -77,8 +76,10 @@ object ICalendarCodec {
                     val colonIndex = trimmed.indexOf(':')
                     if (colonIndex > 0) {
                         val baseKey = trimmed.substring(0, colonIndex).substringBefore(';').trim().uppercase(Locale.US)
-                        if (baseKey == "TRIGGER" && alarmTriggerRaw == null) {
-                            alarmTriggerRaw = trimmed.substring(colonIndex + 1).trim()
+                        if (baseKey == "TRIGGER" && parsedReminderMinutes == null) {
+                            parseAlarmTriggerMinutes(trimmed.substring(colonIndex + 1).trim())?.let {
+                                parsedReminderMinutes = it
+                            }
                         }
                     }
                 }

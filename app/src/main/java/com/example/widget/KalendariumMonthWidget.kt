@@ -57,10 +57,18 @@ class KalendariumMonthWidget : AppWidgetProvider() {
                         }
                         else -> {
                             val first = todayEvents.first()
-                            val timeStr = if (first.event.isAllDay) {
-                                if (en) "All day" else "Ganztägig"
-                            } else {
-                                CalTime.fromEpochMillis(first.startMillis).format24h()
+                            val dayStartMs = today.toEpochMillis(0, 0)
+                            val dayEndMs = today.plusDays(1).toEpochMillis(0, 0)
+                            val timeStr = when {
+                                first.event.isAllDay ||
+                                    (first.startMillis <= dayStartMs && first.endMillis >= dayEndMs) ->
+                                    if (en) "All day" else "Ganztägig"
+                                first.startMillis < dayStartMs ->
+                                    "→ ${CalTime.fromEpochMillis(first.endMillis).format24h()}"
+                                first.endMillis > dayEndMs ->
+                                    "${CalTime.fromEpochMillis(first.startMillis).format24h()} →"
+                                else ->
+                                    CalTime.fromEpochMillis(first.startMillis).format24h()
                             }
                             val extra = if (todayEvents.size > 1) " (+${todayEvents.size - 1})" else ""
                             "$timeStr · ${first.formatDisplayTitle()}$extra"

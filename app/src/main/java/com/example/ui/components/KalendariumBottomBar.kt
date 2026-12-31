@@ -4,7 +4,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,6 +35,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.theme.LocalKalenderColors
@@ -69,8 +69,7 @@ fun KalendariumBottomBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 BottomBarAction(
@@ -81,21 +80,24 @@ fun KalendariumBottomBar(
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onTodayClick()
                     },
-                    testTag = "bottom_today_button"
+                    testTag = "bottom_today_button",
+                    modifier = Modifier.weight(1f)
                 )
                 BottomBarAction(
                     label = stringResource(R.string.nav_calendars),
                     icon = Icons.Rounded.CalendarMonth,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = onCalendarsClick,
-                    testTag = "bottom_calendars_button"
+                    testTag = "bottom_calendars_button",
+                    modifier = Modifier.weight(1f)
                 )
                 BottomBarAction(
                     label = stringResource(R.string.nav_settings),
                     icon = Icons.Outlined.Settings,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = onSettingsClick,
-                    testTag = "bottom_settings_button"
+                    testTag = "bottom_settings_button",
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
@@ -108,20 +110,21 @@ private fun BottomBarAction(
     icon: ImageVector,
     tint: Color,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    modifier: Modifier = Modifier
 ) {
     val interaction = remember { MutableInteractionSource() }
     Column(
-        modifier = Modifier
+        modifier = modifier
             .minimumInteractiveComponentSize()
-            .pressScale(interaction, pressedScale = 0.92f)
+            .pressScale(interaction, pressedScale = 0.94f)
             .clip(RoundedCornerShape(10.dp))
             .clickable(
                 interactionSource = interaction,
                 indication = ripple(),
                 onClick = onClick
             )
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = 4.dp, vertical = 6.dp)
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -135,7 +138,10 @@ private fun BottomBarAction(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             color = tint,
-            fontWeight = FontWeight.Medium
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

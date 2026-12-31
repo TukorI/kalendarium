@@ -93,6 +93,7 @@ import com.example.ui.components.pressScale
 import com.example.ui.theme.LocalKalenderColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -223,8 +224,11 @@ fun DayTimelineScreen(
     val currentSelectedDate by rememberUpdatedState(selectedDate)
     val currentOnSelectDate by rememberUpdatedState(onSelectDate)
     val currentOnRescheduleEvent by rememberUpdatedState(onRescheduleEvent)
+    val lastSyncedPage = remember { mutableIntStateOf(targetPage) }
 
     LaunchedEffect(targetPage) {
+        if (targetPage == lastSyncedPage.intValue) return@LaunchedEffect
+        lastSyncedPage.intValue = targetPage
         if (pagerState.currentPage != targetPage) {
             val distance = abs(pagerState.currentPage - targetPage)
             runCatching {
@@ -241,9 +245,13 @@ fun DayTimelineScreen(
     }
 
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }
+        snapshotFlow {
+            if (!pagerState.isScrollInProgress) pagerState.settledPage else null
+        }
+            .filterNotNull()
             .distinctUntilChanged()
             .collect { settled ->
+                lastSyncedPage.intValue = settled
                 val targetDate = anchorDate.plusDays(settled - DAY_PAGER_ORIGIN)
                 if (targetDate != currentSelectedDate) {
                     currentOnSelectDate(targetDate)
@@ -559,11 +567,19 @@ fun DayTimelineScreen(
 
                             val effectiveStartMin = (block.startMinutes + snappedDeltaMinutes)
                                 .coerceIn(0, (24 * 60 - 15).coerceAtLeast(0))
-                            val clampedDeltaMinutes = effectiveStartMin - block.startMinutes
                             val topOffset = (effectiveStartMin / 60f) * HOUR_HEIGHT + 8.dp
 
-                            val previewStartMillis = occ.startMillis + clampedDeltaMinutes * 60_000L
-                            val previewEndMillis = occ.endMillis + clampedDeltaMinutes * 60_000L
+                            val durationMs = (occ.endMillis - occ.startMillis).coerceAtLeast(15 * 60_000L)
+                            val previewStartMillis = if (isDragging) {
+                                occ.occurrenceDate.toEpochMillis(effectiveStartMin / 60, effectiveStartMin % 60)
+                            } else {
+                                occ.startMillis
+                            }
+                            val previewEndMillis = if (isDragging) {
+                                previewStartMillis + durationMs
+                            } else {
+                                occ.endMillis
+                            }
                             val startTime = CalTime.fromEpochMillis(previewStartMillis)
                             val endTime = CalTime.fromEpochMillis(previewEndMillis)
 

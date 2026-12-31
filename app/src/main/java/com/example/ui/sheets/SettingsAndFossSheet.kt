@@ -20,10 +20,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalCafe
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -57,6 +59,7 @@ import com.example.data.local.ThemePreference
 import com.example.data.local.UserPreferences
 import com.example.domain.CalDate
 import com.example.domain.HolidayRegion
+import com.example.domain.ReminderOption
 import com.example.ui.theme.LocalKalenderColors
 
 private const val SUPPORT_URL = "https://buymeacoffee.com/tukori"
@@ -72,8 +75,11 @@ fun SettingsAndFossSheet(
     onFirstDayMondayChange: (Boolean) -> Unit,
     onShowWeekNumbersChange: (Boolean) -> Unit,
     onDefaultDurationChange: (Int) -> Unit,
+    onDefaultReminderChange: (Int?) -> Unit = {},
     onHolidayRegionChange: (HolidayRegion) -> Unit = {},
-    onCalDavSyncIntervalChange: (Int) -> Unit = {}
+    onCalDavSyncIntervalChange: (Int) -> Unit = {},
+    onExportBackupClick: () -> Unit = {},
+    onRestoreBackupClick: () -> Unit = {}
 ) {
     val ext = LocalKalenderColors.current
     val uriHandler = LocalUriHandler.current
@@ -81,6 +87,7 @@ fun SettingsAndFossSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showThemeMenu by remember { mutableStateOf(false) }
     var showDurationMenu by remember { mutableStateOf(false) }
+    var showDefaultReminderMenu by remember { mutableStateOf(false) }
     var showHolidayMenu by remember { mutableStateOf(false) }
     var showSyncMenu by remember { mutableStateOf(false) }
 
@@ -282,6 +289,59 @@ fun SettingsAndFossSheet(
                             }
                         }
                     }
+
+                    HorizontalDivider(thickness = 0.5.dp, color = ext.separator, modifier = Modifier.padding(start = 16.dp))
+
+                    // Default reminder for newly created events
+                    Box {
+                        val activeDefaultReminder = ReminderOption.fromMinutes(preferences.defaultReminderMinutes)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable { showDefaultReminderMenu = true }
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .testTag("settings_default_reminder_row"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(stringResource(R.string.settings_default_reminder), style = MaterialTheme.typography.bodyLarge)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = activeDefaultReminder.localizedLabel(),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = showDefaultReminderMenu,
+                            onDismissRequest = { showDefaultReminderMenu = false }
+                        ) {
+                            ReminderOption.entries.forEach { opt ->
+                                DropdownMenuItem(
+                                    text = { Text(opt.localizedLabel()) },
+                                    onClick = {
+                                        if (opt != ReminderOption.NONE) {
+                                            onRequestNotificationPermission()
+                                        }
+                                        onDefaultReminderChange(opt.minutesBefore)
+                                        showDefaultReminderMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))
@@ -436,6 +496,69 @@ fun SettingsAndFossSheet(
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (hasNotificationPermission) Color(0xFF30D158) else ext.accentRed,
                                 fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(22.dp))
+
+                SectionHeader(stringResource(R.string.settings_section_backup))
+                GroupedFormCard(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .clickable(onClick = onExportBackupClick)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag("settings_backup_export_row"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Upload,
+                            contentDescription = null,
+                            tint = ext.accentRed,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_backup_export),
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_backup_export_sub),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = ext.separator, modifier = Modifier.padding(start = 50.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .clickable(onClick = onRestoreBackupClick)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag("settings_backup_restore_row"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = Color(0xFF0A84FF),
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_backup_restore),
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_backup_restore_sub),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }

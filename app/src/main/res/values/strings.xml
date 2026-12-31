@@ -102,4 +102,26 @@
 
     <!-- Drag hint -->
     <string name="timeline_drag_hint">Gedrückt halten &amp; ziehen zum Verschieben</string>
+
+    <!-- Reminder Snooze -->
+    <string name="reminder_snooze_15m">+15 Min.</string>
+    <string name="reminder_snooze_60m">+1 Std.</string>
+
+    <!-- Views & Agenda -->
+    <string name="agenda_view_label">Agenda</string>
+    <string name="cd_view_mode">Ansicht wechseln</string>
+    <string name="cd_to_agenda_view">Zur Agenda-Ansicht</string>
+    <string name="view_month_split">Monat (mit Liste)</string>
+    <string name="view_month_grid">Monat (Raster)</string>
+    <string name="view_week">Woche</string>
+    <string name="view_agenda">Agenda</string>
+    <string name="view_year">Jahr</string>
+
+    <!-- Default Reminder & Offline Backup -->
+    <string name="settings_default_reminder">Standard-Erinnerung</string>
+    <string name="settings_section_backup">OFFLINE-BACKUP</string>
+    <string name="settings_backup_export">Backup sichern (JSON)</string>
+    <string name="settings_backup_export_sub">Lokale Kalender, Termine &amp; Einstellungen (ohne Passwörter)</string>
+    <string name="settings_backup_restore">Backup wiederherstellen</string>
+    <string name="settings_backup_restore_sub">Sicherung laden und bestehende Termine ohne Duplikate zusammenführen</string>
 </resources>

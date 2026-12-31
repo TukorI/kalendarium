@@ -1,9 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -51,7 +48,9 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
@@ -59,7 +58,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -80,6 +78,7 @@ import com.example.ui.components.KalendariumMotion
 import com.example.ui.components.pressScale
 import com.example.ui.theme.LocalKalenderColors
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlin.math.abs
 
 private const val MONTH_PAGER_ORIGIN = 1000
@@ -121,8 +120,14 @@ fun MonthViewScreen(
 
     val currentVisibleMonth by rememberUpdatedState(visibleMonth)
     val currentOnShiftMonth by rememberUpdatedState(onShiftMonth)
+    val lastSyncedPage = remember { mutableIntStateOf(targetPageForVisible) }
+    val displayedMonth by remember {
+        derivedStateOf { anchorMonth.plusMonths(pagerState.currentPage - MONTH_PAGER_ORIGIN) }
+    }
 
     LaunchedEffect(targetPageForVisible) {
+        if (targetPageForVisible == lastSyncedPage.intValue) return@LaunchedEffect
+        lastSyncedPage.intValue = targetPageForVisible
         if (pagerState.currentPage != targetPageForVisible) {
             val distance = abs(pagerState.currentPage - targetPageForVisible)
             runCatching {
@@ -139,9 +144,13 @@ fun MonthViewScreen(
     }
 
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }
+        snapshotFlow {
+            if (!pagerState.isScrollInProgress) pagerState.settledPage else null
+        }
+            .filterNotNull()
             .distinctUntilChanged()
             .collect { settled ->
+                lastSyncedPage.intValue = settled
                 val targetMonth = anchorMonth.plusMonths(settled - MONTH_PAGER_ORIGIN)
                 val vis = currentVisibleMonth
                 val delta = (targetMonth.year * 12 + targetMonth.month) - (vis.year * 12 + vis.month)
@@ -214,7 +223,7 @@ fun MonthViewScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             AnimatedContent(
-                targetState = visibleMonth,
+                targetState = displayedMonth,
                 transitionSpec = {
                     val forward = (targetState.year * 12 + targetState.month) >=
                         (initialState.year * 12 + initialState.month)
@@ -306,7 +315,6 @@ fun MonthViewScreen(
             beyondViewportPageCount = 1,
             modifier = Modifier
                 .fillMaxWidth()
-                .animateContentSize(animationSpec = KalendariumMotion.gentleSpring())
                 .then(if (!splitMode) Modifier.weight(1f) else Modifier)
         ) { page ->
             val pageMonth = anchorMonth.plusMonths(page - MONTH_PAGER_ORIGIN)
@@ -319,7 +327,7 @@ fun MonthViewScreen(
                 if (iso == 7) 0 else iso
             }
             val pageTotalCells = pageLeadingEmpty + daysInPageMonth
-            val pageWeekCount = ((pageTotalCells + 6) / 7).coerceAtLeast(5)
+            val pageWeekCount = if (splitMode) 6 else ((pageTotalCells + 6) / 7).coerceAtLeast(5)
             val pageGridStartDate = firstOfPageMonth.plusDays(-pageLeadingEmpty)
 
             Column(
@@ -530,27 +538,13 @@ private fun MonthDayCell(
         showSelectedCircle -> MaterialTheme.colorScheme.onBackground
         else -> Color.Transparent
     }
-    val animatedCircleColor by animateColorAsState(
-        targetValue = circleColor,
-        animationSpec = tween(KalendariumMotion.FAST_MS),
-        label = "day_circle_color"
-    )
-    val circleScale by animateFloatAsState(
-        targetValue = if (showSelectedCircle) 1f else 0.72f,
-        animationSpec = KalendariumMotion.tactileSpring(),
-        label = "day_circle_scale"
-    )
-    val textColor by animateColorAsState(
-        targetValue = when {
-            !isInCurrentMonth -> ext.tertiaryText
-            showSelectedCircle && isToday -> Color.White
-            showSelectedCircle -> MaterialTheme.colorScheme.background
-            isToday -> ext.accentRed
-            else -> MaterialTheme.colorScheme.onBackground
-        },
-        animationSpec = tween(KalendariumMotion.FAST_MS),
-        label = "day_text_color"
-    )
+    val textColor = when {
+        !isInCurrentMonth -> ext.tertiaryText
+        showSelectedCircle && isToday -> Color.White
+        showSelectedCircle -> MaterialTheme.colorScheme.background
+        isToday -> ext.accentRed
+        else -> MaterialTheme.colorScheme.onBackground
+    }
 
     Column(
         modifier = modifier
@@ -561,18 +555,14 @@ private fun MonthDayCell(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(28.dp),
+            modifier = Modifier
+                .size(28.dp)
+                .then(
+                    if (showSelectedCircle) Modifier.background(circleColor, CircleShape)
+                    else Modifier
+                ),
             contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer {
-                        scaleX = circleScale
-                        scaleY = circleScale
-                    }
-                    .background(animatedCircleColor, CircleShape)
-            )
             Text(
                 text = date.day.toString(),
                 style = MaterialTheme.typography.bodyMedium,
@@ -641,8 +631,13 @@ fun AgendaEventRow(
 ) {
     val ext = LocalKalenderColors.current
     val calColor = Color(occurrence.calendarColorHex)
-    val startTime = CalTime.fromEpochMillis(occurrence.startMillis).format24h()
-    val endTime = CalTime.fromEpochMillis(occurrence.endMillis).format24h()
+    val dayStartMillis = occurrence.occurrenceDate.toEpochMillis(0, 0)
+    val dayEndMillis = occurrence.occurrenceDate.plusDays(1).toEpochMillis(0, 0)
+    val startsBeforeToday = occurrence.startMillis < dayStartMillis
+    val endsAtOrAfterMidnight = occurrence.endMillis >= dayEndMillis
+    val spansFullDay = startsBeforeToday && endsAtOrAfterMidnight
+    val startTime = if (startsBeforeToday) "00:00" else CalTime.fromEpochMillis(occurrence.startMillis).format24h()
+    val endTime = if (endsAtOrAfterMidnight) "24:00" else CalTime.fromEpochMillis(occurrence.endMillis).format24h()
     val interaction = remember { MutableInteractionSource() }
 
     Column(modifier = modifier) {
@@ -698,7 +693,7 @@ fun AgendaEventRow(
             }
             Spacer(modifier = Modifier.width(10.dp))
             Column(horizontalAlignment = Alignment.End) {
-                if (occurrence.event.isAllDay) {
+                if (occurrence.event.isAllDay || spansFullDay) {
                     Text(
                         text = stringResource(R.string.all_day),
                         style = MaterialTheme.typography.labelMedium,

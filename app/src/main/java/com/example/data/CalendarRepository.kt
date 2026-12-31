@@ -1,5 +1,7 @@
 package com.example.data
 
+import com.example.data.backup.BackupCalendar
+import com.example.data.backup.BackupEvent
 import com.example.data.caldav.CalDavClient
 import com.example.data.caldav.ICalendarCodec
 import com.example.data.local.CalDavAccountEntity
@@ -51,6 +53,18 @@ class CalendarRepository(
         )
     }
 
+    suspend fun updateLocalCalendar(calendarId: Long, name: String, colorHex: Long) {
+        val existing = dao.getCalendarById(calendarId) ?: return
+        if (existing.accountId != null) return
+        val cleanName = name.trim().ifBlank { existing.name }
+        dao.updateCalendar(
+            existing.copy(
+                name = cleanName,
+                colorHex = colorHex
+            )
+        )
+    }
+
     suspend fun setCalendarVisibility(calendarId: Long, visible: Boolean) {
         dao.setCalendarVisibility(calendarId, visible)
     }
@@ -61,6 +75,106 @@ class CalendarRepository(
             dao.deleteCalendarById(calendarId)
             ensureDefaultCalendar()
         }
+    }
+
+    suspend fun exportLocalBackupCalendars(): List<BackupCalendar> {
+        val localCalendars = dao.getAllCalendars().filter { it.accountId == null }
+        return localCalendars.map { cal ->
+            val events = dao.getEventsForCalendar(cal.id)
+                .filter { it.pendingSyncAction != SyncAction.DELETE }
+                .map { ev ->
+                    BackupEvent(
+                        uid = ev.uid,
+                        title = ev.title,
+                        location = ev.location,
+                        description = ev.description,
+                        startMillis = ev.startMillis,
+                        endMillis = ev.endMillis,
+                        isAllDay = ev.isAllDay,
+                        recurrenceRule = ev.recurrenceRule,
+                        exDates = ev.exDates,
+                        reminderMinutes = ev.reminderMinutes
+                    )
+                }
+            BackupCalendar(
+                name = cal.name,
+                colorHex = cal.colorHex,
+                isVisible = cal.isVisible,
+                events = events
+            )
+        }
+    }
+
+    suspend fun restoreLocalBackupCalendars(backupCalendars: List<BackupCalendar>): Pair<Int, Int> {
+        val existingLocals = dao.getAllCalendars().filter { it.accountId == null }.toMutableList()
+        var restoredCalCount = 0
+        var restoredEventCount = 0
+        for (bCal in backupCalendars) {
+            val matchIdx = existingLocals.indexOfFirst { it.name.trim().equals(bCal.name, ignoreCase = true) }
+            val targetCalId = if (matchIdx >= 0) {
+                val updatedCal = existingLocals[matchIdx].copy(
+                    name = bCal.name,
+                    colorHex = bCal.colorHex,
+                    isVisible = bCal.isVisible
+                )
+                dao.updateCalendar(updatedCal)
+                existingLocals[matchIdx] = updatedCal
+                updatedCal.id
+            } else {
+                val newEntity = CalendarEntity(
+                    accountId = null,
+                    name = bCal.name,
+                    colorHex = bCal.colorHex,
+                    isVisible = bCal.isVisible
+                )
+                val insertedId = dao.insertCalendar(newEntity)
+                existingLocals.add(newEntity.copy(id = insertedId))
+                insertedId
+            }
+            restoredCalCount++
+
+            for (bEv in bCal.events) {
+                val existingEv = dao.getEventByUid(targetCalId, bEv.uid)
+                if (existingEv != null) {
+                    dao.updateEvent(
+                        existingEv.copy(
+                            title = bEv.title,
+                            location = bEv.location,
+                            description = bEv.description,
+                            startMillis = bEv.startMillis,
+                            endMillis = bEv.endMillis,
+                            isAllDay = bEv.isAllDay,
+                            recurrenceRule = bEv.recurrenceRule,
+                            exDates = bEv.exDates,
+                            reminderMinutes = bEv.reminderMinutes,
+                            pendingSyncAction = SyncAction.SYNCED,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    )
+                } else {
+                    dao.insertEvent(
+                        EventEntity(
+                            calendarId = targetCalId,
+                            uid = bEv.uid,
+                            title = bEv.title,
+                            location = bEv.location,
+                            description = bEv.description,
+                            startMillis = bEv.startMillis,
+                            endMillis = bEv.endMillis,
+                            isAllDay = bEv.isAllDay,
+                            recurrenceRule = bEv.recurrenceRule,
+                            exDates = bEv.exDates,
+                            reminderMinutes = bEv.reminderMinutes,
+                            pendingSyncAction = SyncAction.SYNCED,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    )
+                }
+                restoredEventCount++
+            }
+        }
+        ensureDefaultCalendar()
+        return restoredCalCount to restoredEventCount
     }
 
     suspend fun getEventsForLocalCalendar(calendarId: Long): List<EventEntity> =
@@ -95,8 +209,8 @@ class CalendarRepository(
         val targetIsCalDav = targetAccountId != null && targetCalDavUrl != null
         var remoteWarning: String? = null
 
-        // If event moved away from an old CalDAV calendar, delete the old remote copy
-        if (movedCalendar && !existing.calDavHref.isNullOrBlank()) {
+        // If event moved away from an old CalDAV calendar, delete the old remote copy (or queue tombstone if offline)
+        if (movedCalendar && !existing.calDavHref.isNullOrBlank() && existing.pendingSyncAction != SyncAction.CREATE) {
             val oldCal = dao.getCalendarById(existing.calendarId)
             if (oldCal?.accountId != null) {
                 runCatching {
@@ -112,8 +226,23 @@ class CalendarRepository(
                         )
                     }
                 }.onFailure { err ->
+                    dao.insertEvent(
+                        EventEntity(
+                            id = 0L,
+                            calendarId = existing.calendarId,
+                            uid = existing.uid,
+                            title = existing.title,
+                            startMillis = existing.startMillis,
+                            endMillis = existing.endMillis,
+                            isAllDay = existing.isAllDay,
+                            calDavHref = existing.calDavHref,
+                            etag = existing.etag,
+                            pendingSyncAction = SyncAction.DELETE,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    )
                     remoteWarning = err.localizedMessage
-                        ?: if (en) "Could not remove old server copy" else "Alte Server-Kopie nicht entfernt"
+                        ?: if (en) "Old server copy queued for removal" else "Alte Server-Kopie zur Löschung vorgemerkt"
                 }
             }
         }
@@ -395,6 +524,7 @@ class CalendarRepository(
                 allowInsecureHttp = account.allowInsecureHttp
             )
             val palette = DEFAULT_CALDAV_PALETTE
+            val discoveredUrls = discovery.calendars.map { it.href }.toSet()
             discovery.calendars.forEachIndexed { idx, remoteCal ->
                 val existingCal = dao.getCalendarByUrl(remoteCal.href)
                 if (existingCal == null) {
@@ -412,9 +542,25 @@ class CalendarRepository(
                     dao.updateCalendar(
                         existingCal.copy(
                             name = remoteCal.displayName,
+                            colorHex = remoteCal.colorHex ?: existingCal.colorHex,
                             cTag = remoteCal.cTag ?: existingCal.cTag
                         )
                     )
+                }
+            }
+
+            if (discoveredUrls.isNotEmpty()) {
+                val existingAccountCalendars = dao.getCalendarsByAccount(account.id)
+                for (localCal in existingAccountCalendars) {
+                    val url = localCal.calDavUrl ?: continue
+                    if (url !in discoveredUrls) {
+                        val hasUnsyncedEdits = dao.getEventsForCalendar(localCal.id).any {
+                            it.pendingSyncAction == SyncAction.CREATE || it.pendingSyncAction == SyncAction.UPDATE
+                        }
+                        if (!hasUnsyncedEdits) {
+                            dao.deleteCalendarById(localCal.id)
+                        }
+                    }
                 }
             }
 

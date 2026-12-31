@@ -23,6 +23,40 @@ class EventReminderReceiver : BroadcastReceiver() {
         when (intent.action) {
             ReminderScheduler.ACTION_EVENT_REMINDER -> {
                 showReminderNotification(context, intent)
+                val firedCode = intent.getIntExtra(ReminderScheduler.EXTRA_NOTIFICATION_ID, Int.MIN_VALUE)
+                    .takeIf { it != Int.MIN_VALUE }
+                val pendingResult = goAsync()
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        ReminderScheduler.rescheduleAll(
+                            context = context,
+                            cancelExisting = false,
+                            firedRequestCode = firedCode
+                        )
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }
+            }
+            ReminderScheduler.ACTION_SNOOZE_REMINDER -> {
+                val title = intent.getStringExtra(ReminderScheduler.EXTRA_TITLE)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: context.getString(R.string.app_name)
+                val subtitle = intent.getStringExtra(ReminderScheduler.EXTRA_SUBTITLE).orEmpty()
+                val dateIso = intent.getStringExtra(ReminderScheduler.EXTRA_DATE_ISO)
+                val notifId = intent.getIntExtra(ReminderScheduler.EXTRA_NOTIFICATION_ID, title.hashCode())
+                val snoozeMins = intent.getIntExtra(ReminderScheduler.EXTRA_SNOOZE_MINUTES, 15).coerceIn(1, 24 * 60)
+                runCatching {
+                    NotificationManagerCompat.from(context).cancel(notifId)
+                }
+                ReminderScheduler.scheduleSnooze(
+                    context = context,
+                    title = title,
+                    subtitle = subtitle,
+                    dateIso = dateIso,
+                    notificationId = notifId,
+                    snoozeMinutes = snoozeMins
+                )
             }
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_TIME_CHANGED,
@@ -72,6 +106,25 @@ class EventReminderReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val snooze15Pi = buildSnoozePendingIntent(
+            context = context,
+            title = title,
+            subtitle = subtitle,
+            dateIso = dateIso,
+            notifId = notifId,
+            snoozeMinutes = 15,
+            requestCode = notifId * 31 + 15
+        )
+        val snooze60Pi = buildSnoozePendingIntent(
+            context = context,
+            title = title,
+            subtitle = subtitle,
+            dateIso = dateIso,
+            notifId = notifId,
+            snoozeMinutes = 60,
+            requestCode = notifId * 31 + 60
+        )
+
         val notification = NotificationCompat.Builder(context, ReminderScheduler.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
@@ -80,10 +133,39 @@ class EventReminderReceiver : BroadcastReceiver() {
             .setCategory(NotificationCompat.CATEGORY_EVENT)
             .setAutoCancel(true)
             .setContentIntent(contentPendingIntent)
+            .addAction(0, context.getString(R.string.reminder_snooze_15m), snooze15Pi)
+            .addAction(0, context.getString(R.string.reminder_snooze_60m), snooze60Pi)
             .build()
 
         runCatching {
             NotificationManagerCompat.from(context).notify(notifId, notification)
         }
+    }
+
+    private fun buildSnoozePendingIntent(
+        context: Context,
+        title: String,
+        subtitle: String,
+        dateIso: String?,
+        notifId: Int,
+        snoozeMinutes: Int,
+        requestCode: Int
+    ): PendingIntent {
+        val snoozeIntent = Intent(context, EventReminderReceiver::class.java).apply {
+            action = ReminderScheduler.ACTION_SNOOZE_REMINDER
+            putExtra(ReminderScheduler.EXTRA_TITLE, title)
+            putExtra(ReminderScheduler.EXTRA_SUBTITLE, subtitle)
+            if (!dateIso.isNullOrBlank()) {
+                putExtra(ReminderScheduler.EXTRA_DATE_ISO, dateIso)
+            }
+            putExtra(ReminderScheduler.EXTRA_NOTIFICATION_ID, notifId)
+            putExtra(ReminderScheduler.EXTRA_SNOOZE_MINUTES, snoozeMinutes)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            snoozeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 }

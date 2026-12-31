@@ -89,6 +89,7 @@ fun EventEditorSheet(
     initialDate: CalDate,
     initialHour: Int?,
     defaultDurationMinutes: Int,
+    defaultReminderMinutes: Int? = null,
     calendars: List<UnifiedCalendar>,
     onRequestNotificationPermission: () -> Unit = {},
     onDismiss: () -> Unit,
@@ -177,11 +178,15 @@ fun EventEditorSheet(
     var recurrenceCount by remember(templateEvent, suggestedDraft) {
         mutableIntStateOf(initialSpec.count)
     }
-    val originalReminderMinutes = templateEvent?.reminderMinutes
-    var reminderOption by remember(templateEvent) {
+    val originalReminderMinutes = when {
+        templateEvent != null -> templateEvent.reminderMinutes
+        suggestedDraft?.hasExplicitReminder == true -> suggestedDraft.reminderMinutes
+        else -> defaultReminderMinutes
+    }
+    var reminderOption by remember(templateEvent, suggestedDraft, defaultReminderMinutes) {
         mutableStateOf(ReminderOption.fromMinutes(originalReminderMinutes))
     }
-    var reminderModified by remember(templateEvent) {
+    var reminderModified by remember(templateEvent, suggestedDraft, defaultReminderMinutes) {
         mutableStateOf(false)
     }
 
@@ -407,7 +412,13 @@ fun EventEditorSheet(
                                 modifier = Modifier.weight(1f)
                             )
                             TextButton(
-                                onClick = { isBirthday = false },
+                                onClick = {
+                                    isBirthday = false
+                                    if (existingEvent == null && duplicateSource == null) {
+                                        isAllDay = false
+                                        recurrencePreset = RecurrencePreset.NONE
+                                    }
+                                },
                                 modifier = Modifier.testTag("editor_birthday_opt_out")
                             ) {
                                 Text(

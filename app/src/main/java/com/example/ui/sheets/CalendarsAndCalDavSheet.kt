@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Sync
@@ -90,6 +91,7 @@ fun CalendarsAndCalDavSheet(
     onRequestCalendarPermission: () -> Unit,
     onToggleVisibility: (UnifiedCalendar, Boolean) -> Unit,
     onCreateLocalCalendar: (String, Long) -> Unit,
+    onUpdateLocalCalendar: (UnifiedCalendar, String, Long) -> Unit = { _, _, _ -> },
     onDeleteLocalCalendar: (UnifiedCalendar) -> Unit,
     onAddCalDavAccount: (
         displayName: String,
@@ -108,6 +110,7 @@ fun CalendarsAndCalDavSheet(
     val en = CalDate.isEnglishLocale()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showNewLocalCalDialog by remember { mutableStateOf(false) }
+    var editingLocalCalendar by remember { mutableStateOf<UnifiedCalendar?>(null) }
     var showAddCalDavDialog by remember { mutableStateOf(false) }
     var showImportTargetDialog by remember { mutableStateOf(false) }
     var pendingCalendarToDelete by remember { mutableStateOf<UnifiedCalendar?>(null) }
@@ -263,6 +266,7 @@ fun CalendarsAndCalDavSheet(
                             calendar = cal,
                             en = en,
                             onToggle = { onToggleVisibility(cal, !cal.isVisible) },
+                            onEdit = { editingLocalCalendar = cal },
                             onExport = { onExportIcsClick(cal) },
                             onDelete = if (localCalendars.size > 1) {
                                 { pendingCalendarToDelete = cal }
@@ -442,84 +446,33 @@ fun CalendarsAndCalDavSheet(
     }
 
     if (showNewLocalCalDialog) {
-        var name by remember { mutableStateOf("") }
-        var selectedColor by remember { mutableStateOf(CalendarColorOption.GREEN) }
-        AlertDialog(
-            onDismissRequest = { showNewLocalCalDialog = false },
-            title = { Text(if (en) "New local calendar" else "Neuer lokaler Kalender") },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text("Name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(if (en) "Color" else "Farbe", style = MaterialTheme.typography.labelMedium)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    CalendarColorOption.entries.chunked(4).forEach { rowOptions ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            rowOptions.forEach { option ->
-                                val isChosen = option == selectedColor
-                                Box(
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(CircleShape)
-                                        .clickable { selectedColor = option },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(option.hex))
-                                            .then(
-                                                if (isChosen) Modifier.border(2.dp, Color.White, CircleShape)
-                                                else Modifier
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (isChosen) {
-                                            Icon(
-                                                Icons.Rounded.Check,
-                                                contentDescription = option.labelDe,
-                                                tint = Color.Black,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = name.isNotBlank(),
-                    onClick = {
-                        if (name.isNotBlank()) {
-                            onCreateLocalCalendar(name, selectedColor.hex)
-                            showNewLocalCalDialog = false
-                        }
-                    }
-                ) {
-                    Text(
-                        if (en) "Create" else "Erstellen",
-                        color = if (name.isNotBlank()) ext.accentRed else ext.tertiaryText,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showNewLocalCalDialog = false }) {
-                    Text(if (en) "Cancel" else "Abbrechen")
-                }
+        LocalCalendarDialog(
+            en = en,
+            title = if (en) "New local calendar" else "Neuer lokaler Kalender",
+            confirmLabel = if (en) "Create" else "Erstellen",
+            initialName = "",
+            initialColor = CalendarColorOption.GREEN,
+            onDismiss = { showNewLocalCalDialog = false },
+            onConfirm = { name, colorHex ->
+                onCreateLocalCalendar(name, colorHex)
+                showNewLocalCalDialog = false
+            }
+        )
+    }
+
+    editingLocalCalendar?.let { targetCal ->
+        val initialOption = CalendarColorOption.entries.firstOrNull { it.hex == targetCal.colorHex }
+            ?: CalendarColorOption.BLUE
+        LocalCalendarDialog(
+            en = en,
+            title = if (en) "Edit calendar" else "Kalender bearbeiten",
+            confirmLabel = if (en) "Save" else "Sichern",
+            initialName = targetCal.name,
+            initialColor = initialOption,
+            onDismiss = { editingLocalCalendar = null },
+            onConfirm = { name, colorHex ->
+                onUpdateLocalCalendar(targetCal, name, colorHex)
+                editingLocalCalendar = null
             }
         )
     }
@@ -653,10 +606,107 @@ fun CalendarsAndCalDavSheet(
 }
 
 @Composable
+private fun LocalCalendarDialog(
+    en: Boolean,
+    title: String,
+    confirmLabel: String,
+    initialName: String,
+    initialColor: CalendarColorOption,
+    onDismiss: () -> Unit,
+    onConfirm: (String, Long) -> Unit
+) {
+    val ext = LocalKalenderColors.current
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    var selectedColor by remember(initialColor) { mutableStateOf(initialColor) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Name") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("local_calendar_name_input")
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(if (en) "Color" else "Farbe", style = MaterialTheme.typography.labelMedium)
+                Spacer(modifier = Modifier.height(8.dp))
+                CalendarColorOption.entries.chunked(4).forEach { rowOptions ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        rowOptions.forEach { option ->
+                            val isChosen = option == selectedColor
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .clickable { selectedColor = option },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(option.hex))
+                                        .then(
+                                            if (isChosen) Modifier.border(2.dp, Color.White, CircleShape)
+                                            else Modifier
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isChosen) {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            contentDescription = option.labelDe,
+                                            tint = Color.Black,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank(),
+                onClick = {
+                    if (name.isNotBlank()) {
+                        onConfirm(name.trim(), selectedColor.hex)
+                    }
+                },
+                modifier = Modifier.testTag("local_calendar_confirm_button")
+            ) {
+                Text(
+                    confirmLabel,
+                    color = if (name.isNotBlank()) ext.accentRed else ext.tertiaryText,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(if (en) "Cancel" else "Abbrechen")
+            }
+        }
+    )
+}
+
+@Composable
 private fun CalendarToggleRow(
     calendar: UnifiedCalendar,
     en: Boolean,
     onToggle: () -> Unit,
+    onEdit: (() -> Unit)? = null,
     onExport: () -> Unit,
     onDelete: (() -> Unit)?
 ) {
@@ -703,6 +753,19 @@ private fun CalendarToggleRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (onEdit != null) {
+            IconButton(
+                onClick = onEdit,
+                modifier = Modifier.testTag("edit_calendar_${calendar.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = if (en) "Edit calendar" else "Kalender bearbeiten",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }

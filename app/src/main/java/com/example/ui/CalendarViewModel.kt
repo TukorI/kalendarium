@@ -5,6 +5,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CalendarRepository
 import com.example.data.RemoteWriteOutcome
+import com.example.data.backup.BackupPayload
+import com.example.data.backup.BackupPreferences
+import com.example.data.backup.OfflineBackupCodec
 import com.example.data.caldav.ICalendarCodec
 import com.example.data.local.AppDatabase
 import com.example.data.local.CalDavAccountEntity
@@ -26,6 +29,7 @@ import com.example.domain.isBirthday
 import com.example.notifications.ReminderScheduler
 import com.example.sync.CalDavSyncScheduler
 import com.example.widget.WidgetUpdater
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,6 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
@@ -42,6 +47,7 @@ enum class CalendarViewMode {
     YEAR,
     MONTH,
     WEEK,
+    AGENDA,
     DAY
 }
 
@@ -51,6 +57,9 @@ data class CalendarUiState(
     val selectedDate: CalDate = CalDate.today(),
     val visibleMonth: CalDate = CalDate.today().startOfMonth(),
     val visibleYear: Int = CalDate.today().year,
+    val agendaAnchorDate: CalDate = CalDate.today(),
+    val agendaDaysAhead: Int = 120,
+    val agendaScrollSignal: Int = 0,
     val calendars: List<UnifiedCalendar> = emptyList(),
     val accounts: List<CalDavAccountEntity> = emptyList(),
     val events: List<UnifiedEvent> = emptyList(),
@@ -75,6 +84,9 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
     private val selectedDate = MutableStateFlow(CalDate.today())
     private val visibleMonth = MutableStateFlow(CalDate.today().startOfMonth())
     private val visibleYear = MutableStateFlow(CalDate.today().year)
+    private val agendaAnchorDate = MutableStateFlow(CalDate.today())
+    private val agendaDaysAhead = MutableStateFlow(120)
+    private val agendaScrollSignal = MutableStateFlow(0)
     private val isSyncing = MutableStateFlow(false)
     private val statusMessage = MutableStateFlow<String?>(null)
     private val permissionVersion = MutableStateFlow(0)
@@ -106,14 +118,23 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
             SystemSnapshot(hasPerm, sysCals, sysEvents)
         }
 
-    private val navState = combine(
+    private val baseNavState = combine(
         viewMode,
         dayReturnMode,
         selectedDate,
         visibleMonth,
         visibleYear
     ) { mode, returnMode, sel, month, year ->
-        NavSnapshot(mode, returnMode, sel, month, year)
+        NavSnapshot(mode, returnMode, sel, month, year, CalDate.today(), 120, 0)
+    }
+
+    private val navState = combine(
+        baseNavState,
+        agendaAnchorDate,
+        agendaDaysAhead,
+        agendaScrollSignal
+    ) { base, anchor, daysAhead, scrollSig ->
+        base.copy(agendaAnchorDate = anchor, agendaDaysAhead = daysAhead, agendaScrollSignal = scrollSig)
     }
 
     private val syncState = combine(isSyncing, statusMessage) { syncing, msg ->
@@ -183,33 +204,17 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
             )
         }
 
-        val holidayCalendar = if (prefs.holidayRegion != HolidayRegion.NONE) {
-            listOf(HolidayProvider.virtualCalendar(prefs.holidayRegion, isVisible = prefs.holidaysVisible))
-        } else {
-            emptyList()
-        }
-        val holidayEvents = if (prefs.holidayRegion != HolidayRegion.NONE && prefs.holidaysVisible) {
-            val baseYear = CalDate.today().year
-            HolidayProvider.eventsForYears(
-                region = prefs.holidayRegion,
-                years = setOf(baseYear - 1, baseYear, baseYear + 1, nav.visibleYear)
-            )
-        } else {
-            emptyList()
-        }
-
-        val allCalendars = sysCals + unifiedRoomCals + holidayCalendar
-        val allEvents = (sysEvents + unifiedRoomEvents + holidayEvents).sortedBy { it.startMillis }
-        val roomCalMap = unifiedRoomCals.associateBy { it.id }
-
         val (rangeStart, rangeEnd) = when (nav.mode) {
             CalendarViewMode.MONTH -> {
-                nav.visibleMonth.startOfMonth().plusMonths(-1).plusDays(-7) to
-                    nav.visibleMonth.startOfMonth().plusMonths(2).plusDays(7)
+                nav.visibleMonth.startOfMonth().plusMonths(-2).plusDays(-7) to
+                    nav.visibleMonth.startOfMonth().plusMonths(3).plusDays(7)
             }
             CalendarViewMode.WEEK -> {
                 val weekStart = nav.selectedDate.startOfWeek(prefs.firstDayMonday)
                 weekStart.plusDays(-14) to weekStart.plusDays(20)
+            }
+            CalendarViewMode.AGENDA -> {
+                nav.agendaAnchorDate.plusDays(-7) to nav.agendaAnchorDate.plusDays(nav.agendaDaysAhead)
             }
             CalendarViewMode.DAY -> {
                 val weekStart = nav.selectedDate.startOfWeek(prefs.firstDayMonday)
@@ -219,6 +224,32 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                 nav.selectedDate to nav.selectedDate
             }
         }
+
+        val holidayCalendar = if (prefs.holidayRegion != HolidayRegion.NONE) {
+            listOf(HolidayProvider.virtualCalendar(prefs.holidayRegion, isVisible = prefs.holidaysVisible))
+        } else {
+            emptyList()
+        }
+        val holidayEvents = if (prefs.holidayRegion != HolidayRegion.NONE && prefs.holidaysVisible) {
+            val baseYear = CalDate.today().year
+            val years = buildSet {
+                add(baseYear - 1)
+                add(baseYear)
+                add(baseYear + 1)
+                add(nav.visibleYear)
+                for (y in rangeStart.year..rangeEnd.year) add(y)
+            }
+            HolidayProvider.eventsForYears(
+                region = prefs.holidayRegion,
+                years = years
+            )
+        } else {
+            emptyList()
+        }
+
+        val allCalendars = sysCals + unifiedRoomCals + holidayCalendar
+        val allEvents = (sysEvents + unifiedRoomEvents + holidayEvents).sortedBy { it.startMillis }
+        val roomCalMap = unifiedRoomCals.associateBy { it.id }
 
         val roomOccurrences = if (nav.mode != CalendarViewMode.YEAR) {
             EventRecurrenceExpander.expandUnifiedForRange(
@@ -264,6 +295,9 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
             selectedDate = nav.selectedDate,
             visibleMonth = nav.visibleMonth,
             visibleYear = nav.visibleYear,
+            agendaAnchorDate = nav.agendaAnchorDate,
+            agendaDaysAhead = nav.agendaDaysAhead,
+            agendaScrollSignal = nav.agendaScrollSignal,
             calendars = allCalendars,
             accounts = accounts,
             events = allEvents,
@@ -273,11 +307,12 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
             isSyncing = sync.first,
             statusMessage = sync.second
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = CalendarUiState(hasCalendarPermission = systemSource.hasReadPermission())
-    )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = CalendarUiState(hasCalendarPermission = systemSource.hasReadPermission())
+        )
 
     init {
         viewModelScope.launch {
@@ -309,12 +344,16 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setViewMode(mode: CalendarViewMode) {
-        if (mode == CalendarViewMode.DAY && viewMode.value != CalendarViewMode.DAY) {
-            dayReturnMode.value = if (viewMode.value == CalendarViewMode.WEEK) {
-                CalendarViewMode.WEEK
-            } else {
-                CalendarViewMode.MONTH
+        val prevMode = viewMode.value
+        if (mode == CalendarViewMode.DAY && prevMode != CalendarViewMode.DAY) {
+            dayReturnMode.value = when (prevMode) {
+                CalendarViewMode.WEEK -> CalendarViewMode.WEEK
+                CalendarViewMode.AGENDA -> CalendarViewMode.AGENDA
+                else -> CalendarViewMode.MONTH
             }
+        }
+        if (mode == CalendarViewMode.AGENDA && prevMode != CalendarViewMode.AGENDA && prevMode != CalendarViewMode.DAY) {
+            agendaAnchorDate.value = selectedDate.value
         }
         viewMode.value = mode
         if (mode == CalendarViewMode.YEAR) {
@@ -323,10 +362,14 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun navigateBackFromDayView() {
-        val target = if (dayReturnMode.value == CalendarViewMode.WEEK) {
-            CalendarViewMode.WEEK
-        } else {
-            CalendarViewMode.MONTH
+        val target = when (dayReturnMode.value) {
+            CalendarViewMode.WEEK -> CalendarViewMode.WEEK
+            CalendarViewMode.AGENDA -> CalendarViewMode.AGENDA
+            else -> CalendarViewMode.MONTH
+        }
+        if (target == CalendarViewMode.AGENDA) {
+            visibleMonth.value = agendaAnchorDate.value.startOfMonth()
+            visibleYear.value = agendaAnchorDate.value.year
         }
         viewMode.value = target
     }
@@ -337,10 +380,10 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         visibleYear.value = date.year
         if (switchToDayView) {
             if (viewMode.value != CalendarViewMode.DAY) {
-                dayReturnMode.value = if (viewMode.value == CalendarViewMode.WEEK) {
-                    CalendarViewMode.WEEK
-                } else {
-                    CalendarViewMode.MONTH
+                dayReturnMode.value = when (viewMode.value) {
+                    CalendarViewMode.WEEK -> CalendarViewMode.WEEK
+                    CalendarViewMode.AGENDA -> CalendarViewMode.AGENDA
+                    else -> CalendarViewMode.MONTH
                 }
             }
             viewMode.value = CalendarViewMode.DAY
@@ -379,19 +422,41 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         visibleYear.value = next.year
     }
 
+    fun shiftAgendaWindow(days: Int) {
+        val next = agendaAnchorDate.value.plusDays(days)
+        agendaAnchorDate.value = next
+        selectedDate.value = next
+        visibleMonth.value = next.startOfMonth()
+        visibleYear.value = next.year
+        agendaScrollSignal.value += 1
+    }
+
+    fun loadMoreAgendaDays() {
+        agendaDaysAhead.value = (agendaDaysAhead.value + 90).coerceAtMost(365)
+    }
+
     fun jumpToToday() {
         val today = CalDate.today()
         selectedDate.value = today
+        agendaAnchorDate.value = today
         visibleMonth.value = today.startOfMonth()
         visibleYear.value = today.year
         if (viewMode.value == CalendarViewMode.YEAR) {
             viewMode.value = CalendarViewMode.MONTH
+        } else if (viewMode.value == CalendarViewMode.AGENDA) {
+            agendaScrollSignal.value += 1
         }
     }
 
     fun toggleMonthSplitMode() {
         viewModelScope.launch {
             prefsRepository.setMonthSplitMode(!uiState.value.preferences.monthSplitMode)
+        }
+    }
+
+    fun setMonthSplitMode(split: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setMonthSplitMode(split)
         }
     }
 
@@ -409,6 +474,10 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
 
     fun setDefaultDurationMinutes(minutes: Int) {
         viewModelScope.launch { prefsRepository.setDefaultDurationMinutes(minutes) }
+    }
+
+    fun setDefaultReminderMinutes(minutes: Int?) {
+        viewModelScope.launch { prefsRepository.setDefaultReminderMinutes(minutes) }
     }
 
     fun setHolidayRegion(region: HolidayRegion) {
@@ -460,6 +529,18 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun updateLocalCalendar(calendar: UnifiedCalendar, name: String, colorHex: Long) {
+        val localId = calendar.localCalendarId ?: return
+        if (calendar.source != CalendarSource.LOCAL) return
+        viewModelScope.launch {
+            repository.updateLocalCalendar(localId, name, colorHex)
+            refreshBackgroundArtifacts()
+            val en = CalDate.isEnglishLocale()
+            val clean = name.trim().ifBlank { calendar.name }
+            statusMessage.value = if (en) "Calendar \"$clean\" updated" else "Kalender „$clean“ aktualisiert"
+        }
+    }
+
     fun deleteLocalCalendar(calendar: UnifiedCalendar) {
         val localId = calendar.localCalendarId ?: return
         viewModelScope.launch {
@@ -481,7 +562,8 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         isAllDay: Boolean,
         recurrenceRule: String,
         reminderMinutes: Int?,
-        triggerSystemRefresh: Boolean
+        triggerSystemRefresh: Boolean,
+        overrideExDates: String? = null
     ): Result<RemoteWriteOutcome> {
         return when (targetCalendar.source) {
             CalendarSource.HOLIDAY -> {
@@ -541,7 +623,7 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                         isAllDay = isAllDay,
                         recurrenceRule = recurrenceRule,
                         reminderMinutes = reminderMinutes,
-                        exDates = existingEvent?.exDates
+                        exDates = overrideExDates ?: existingEvent?.exDates
                     ).also { result ->
                         if (result.isSuccess && existingEvent != null && existingEvent.source == CalendarSource.SYSTEM_DAVX5) {
                             existingEvent.systemEventId?.let { systemSource.deleteSystemEvent(it) }
@@ -604,6 +686,14 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
     fun rescheduleEvent(event: UnifiedEvent, newStartMillis: Long, newEndMillis: Long) {
         if (event.isReadOnly || event.source == CalendarSource.HOLIDAY) return
         val cal = uiState.value.calendars.firstOrNull { it.id == event.unifiedCalendarId } ?: return
+        val oldDate = CalDate.fromEpochMillis(event.startMillis)
+        val newDate = CalDate.fromEpochMillis(newStartMillis)
+        val dayDelta = oldDate.daysUntil(newDate)
+        val shiftedExDates = if (event.recurrenceRule.isNotBlank() && dayDelta != 0 && event.exDates.isNotBlank()) {
+            shiftExDates(event.exDates, dayDelta)
+        } else {
+            event.exDates
+        }
         viewModelScope.launch {
             val res = persistEventInternal(
                 existingEvent = event,
@@ -616,20 +706,26 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                 isAllDay = event.isAllDay,
                 recurrenceRule = event.recurrenceRule,
                 reminderMinutes = event.reminderMinutes,
-                triggerSystemRefresh = true
+                triggerSystemRefresh = true,
+                overrideExDates = shiftedExDates
             )
             if (res.isSuccess) {
                 refreshBackgroundArtifacts()
             }
             val en = CalDate.isEnglishLocale()
             val newTime = com.example.domain.CalTime.fromEpochMillis(newStartMillis).format24h()
+            val targetLabel = if (newDate != oldDate) {
+                "${newDate.weekdayShort()}, ${newDate.formatGermanShort()}, $newTime"
+            } else {
+                newTime
+            }
             statusMessage.value = res.fold(
                 onSuccess = { outcome ->
                     if (!outcome.isRemoteSynced) {
-                        if (en) "Moved locally to $newTime · CalDAV sync pending"
-                        else "Lokal verschoben auf $newTime Uhr · CalDAV-Sync ausstehend"
+                        if (en) "Moved locally to $targetLabel · CalDAV sync pending"
+                        else "Lokal verschoben auf $targetLabel Uhr · CalDAV-Sync ausstehend"
                     } else {
-                        if (en) "Moved to $newTime" else "Verschoben auf $newTime Uhr"
+                        if (en) "Moved to $targetLabel" else "Verschoben auf $targetLabel Uhr"
                     }
                 },
                 onFailure = { it.localizedMessage ?: if (en) "Could not move event" else "Verschieben fehlgeschlagen" }
@@ -912,6 +1008,51 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun exportOfflineBackup(onResult: (Result<Pair<String, String>>) -> Unit) {
+        viewModelScope.launch {
+            val res = runCatching {
+                val prefs = prefsRepository.getPreferencesOnce()
+                val localCals = repository.exportLocalBackupCalendars()
+                val payload = BackupPayload(
+                    version = BackupPayload.CURRENT_VERSION,
+                    exportedAt = System.currentTimeMillis(),
+                    preferences = BackupPreferences.fromUserPreferences(prefs),
+                    calendars = localCals
+                )
+                val json = OfflineBackupCodec.encode(payload)
+                val fileName = "kalendarium-backup-${CalDate.today().toIsoString()}.json"
+                fileName to json
+            }
+            onResult(res)
+        }
+    }
+
+    fun restoreOfflineBackup(jsonContent: String) {
+        viewModelScope.launch {
+            val en = CalDate.isEnglishLocale()
+            val decoded = OfflineBackupCodec.decode(jsonContent)
+            decoded.fold(
+                onSuccess = { payload ->
+                    val currentPrefs = prefsRepository.getPreferencesOnce()
+                    val restoredPrefs = payload.preferences.toUserPreferences(currentPrefs.hiddenSystemCalendarIds)
+                    val (calCount, eventCount) = repository.restoreLocalBackupCalendars(payload.calendars)
+                    prefsRepository.applyBackupPreferences(restoredPrefs)
+                    CalDavSyncScheduler.schedule(appContext, restoredPrefs.calDavSyncIntervalHours)
+                    refreshBackgroundArtifacts()
+                    statusMessage.value = if (en) {
+                        "Backup restored: $calCount calendars, $eventCount events"
+                    } else {
+                        "Backup wiederhergestellt: $calCount Kalender, $eventCount Termine"
+                    }
+                },
+                onFailure = { err ->
+                    statusMessage.value = err.localizedMessage
+                        ?: if (en) "Backup could not be restored" else "Backup konnte nicht wiederhergestellt werden"
+                }
+            )
+        }
+    }
+
     fun showMessage(message: String) {
         statusMessage.value = message
     }
@@ -925,7 +1066,10 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         val dayReturnMode: CalendarViewMode,
         val selectedDate: CalDate,
         val visibleMonth: CalDate,
-        val visibleYear: Int
+        val visibleYear: Int,
+        val agendaAnchorDate: CalDate,
+        val agendaDaysAhead: Int,
+        val agendaScrollSignal: Int
     )
 
     private data class SystemSnapshot(
@@ -933,4 +1077,28 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         val calendars: List<UnifiedCalendar>,
         val events: List<UnifiedEvent>
     )
+
+    companion object {
+        internal fun shiftExDates(exDates: String, dayDelta: Int): String {
+            if (dayDelta == 0 || exDates.isBlank()) return exDates
+            return exDates
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .map { token ->
+                    val parts = token.split('-')
+                    val y = parts.getOrNull(0)?.toIntOrNull()
+                    val m = parts.getOrNull(1)?.toIntOrNull()
+                    val d = parts.getOrNull(2)?.toIntOrNull()
+                    if (parts.size == 3 && y != null && m != null && m in 1..12 && d != null && d in 1..CalDate(y, m, 1).daysInMonth()) {
+                        CalDate(y, m, d).plusDays(dayDelta).toIsoString()
+                    } else {
+                        token
+                    }
+                }
+                .distinct()
+                .sorted()
+                .joinToString(",")
+        }
+    }
 }
