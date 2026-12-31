@@ -591,14 +591,10 @@ fun SettingsAndFossSheet(
                     )
                     HorizontalDivider(thickness = 0.5.dp, color = ext.separator, modifier = Modifier.padding(start = 50.dp))
                     FossInfoRow(
-                        icon = Icons.Rounded.CheckCircle,
-                        tint = ext.accentRed,
-                        title = if (en) "Free Software (GPL-3.0-or-later)" else "Freie Software (GPL-3.0-or-later)",
-                        subtitle = if (en) {
-                            "Open standards (CalDAV RFC 4791 & iCalendar RFC 5545), reproducible FOSS build with zero proprietary blobs."
-                        } else {
-                            "Offene Standards (CalDAV RFC 4791 & iCalendar RFC 5545), reproduzierbarer FOSS-Build ohne proprietäre Blobs."
-                        }
+                        icon = Icons.Rounded.VerifiedUser,
+                        tint = Color(0xFF0A84FF),
+                        title = if (en) "Version 1.0.0 (FOSS)" else "Version 1.0.0 (FOSS)",
+                        subtitle = if (en) "Package: de.kalendarium.app" else "Paket: de.kalendarium.app"
                     )
                 }
 
