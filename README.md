@@ -9,14 +9,6 @@
 
 ![Kalendarium Banner](fastlane/metadata/android/de-DE/images/featureGraphic.png)
 
-## Vorschau / Screenshots
-
-| Monatsansicht | Tagesansicht | Jahresübersicht | Einstellungen |
-| :---: | :---: | :---: | :---: |
-| ![Screenshot 1](fastlane/metadata/android/de-DE/images/phoneScreenshots/1.png) | ![Screenshot 2](fastlane/metadata/android/de-DE/images/phoneScreenshots/2.png) | ![Screenshot 3](fastlane/metadata/android/de-DE/images/phoneScreenshots/3.png) | ![Screenshot 4](fastlane/metadata/android/de-DE/images/phoneScreenshots/4.png) |
-
-*(Alle Store-Grafiken liegen unter `fastlane/metadata/android/de-DE/images/` und `fastlane/metadata/android/en-US/images/`.)*
-
 ---
 
 ## Funktionen
@@ -64,7 +56,7 @@ Es werden keine Tracking-, Standort-, Kontakt- oder Speicher-Berechtigungen ange
 
 Das Repository erfüllt alle Anforderungen für **F-Droid** und **IzzyOnDroid**:
 - **Paket-ID (`applicationId`):** `de.kalendarium.app`
-- Vollständige **Fastlane-Metadaten** unter `fastlane/metadata/android/` (`de-DE` & `en-US`, inkl. Icon, Feature-Grafik, Screenshots und Changelogs).
+- **Fastlane-Metadaten** unter `fastlane/metadata/android/` (`de-DE` & `en-US`, inkl. Icon, Feature-Grafik und Changelogs).
 - `dependenciesInfo { includeInApk = false; includeInBundle = false }` deaktiviert proprietäre Play-Metadaten für reproduzierbare Builds.
 - Keine proprietären Plugins, keine binären Blobs, keine Google Play Services.
 
