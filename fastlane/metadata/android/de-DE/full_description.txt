@@ -1,18 +1,20 @@
-Kalendarium ist eine zu 100 % quelloffene, trackerfreie Android-Kalender-App im klaren, minimalistischen Design mit nativem Dunkel- und Hellmodus, vollständiger DAVx⁵-Integration und direkter CalDAV-Unterstützung.
+Kalendarium ist eine quelloffene, werbe- und trackerfreie Android-Kalender-App im klaren, minimalistischen Design mit nativem Dunkel- und Hellmodus, vollständiger DAVx⁵-Integration und direkter CalDAV-Unterstützung.
 
 Funktionen:
-- Jahres-, Monats- (Split-Ansicht & Vollbild), wischbare Wochen- und 24-Stunden-Tagesansicht
-- Drag & Drop: Termine in der Tageszeitachse gedrückt halten und im 15-Minuten-Raster verschieben
-- Lokale Termin-Erinnerungen & Benachrichtigungen (inkl. VALARM-Sync, ohne SCHEDULE_EXACT_ALARM)
+- Dynamisches App-Icon: Zeigt den aktuellen Tag (1–31) hinter dem Kalendarium-Logo direkt auf dem Homescreen (in den Einstellungen abschaltbar)
+- Agenda-, Jahres-, Monats- (Split-Ansicht & Vollbild), wischbare 7-Tage-Wochen- und 24-Stunden-Tagesansicht
+- Zweispaltiges Layout für Tablets & Foldables mit Navigation-Rail, parallelen Termindetails und Mini-Monat-Seitenleiste
+- Drag & Drop: Termine in der Tages- und Wochenansicht gedrückt halten und im 15-Minuten-Raster verschieben
+- Lokale Termin-Erinnerungen mit Schlummern-Funktion (+15 Min. / +1 Std.) inkl. VALARM-Sync
 - Homescreen-Widgets: Agenda-Widget und kompakte Tageskarte direkt auf dem Startbildschirm
 - Offline-Feiertage für D/A/CH (Deutschland inkl. aller 16 Bundesländer, Österreich, Schweiz)
-- Erweiterte Wiederholungsregeln (werktags Mo–Fr, alle 2 Wochen, bis Datum oder nach Anzahl)
+- Erweiterte Wiederholungsregeln (werktags Mo–Fr, alle 2 Wochen, bis Datum oder nach Anzahl) sowie einzelne Serientermine löschen
+- Lokale Offline-Backups & Wiederherstellung als JSON-Datei (ohne Passwörter) sowie .ics-Import und -Export
 - Termine duplizieren und teilen sowie klickbare Orte (Karte), URLs und Telefonnummern in Notizen
 - Konfigurierbare CalDAV-Hintergrund-Synchronisation via WorkManager (Aus, 1h, 3h, 6h, 24h)
-- Vollständig lokalisiert in Deutsch und Englisch
-- 100 % Open Source (GPL-3.0-or-later), ohne Google Play Services, ohne Firebase, ohne Tracker
 - Native DAVx⁵- & Systemkalender-Kompatibilität über Android CalendarContract
 - Optionale direkte CalDAV-Synchronisation über HTTPS (Nextcloud, Radicale, Baïkal, Mailbox.org, Posteo, Fastmail) inkl. Unterstützung für benutzerdefinierte CA-Zertifikate
 - Hardwaregestützte Verschlüsselung gespeicherter Zugangsdaten über den Android Keystore (AES-256-GCM)
-- Lokale Offline-Kalender, Geburtstage mit Altersberechnung, ISO-8601-Kalenderwochen (KW) sowie .ics-Import und -Export
+- Lokale Offline-Kalender, Geburtstage mit Altersberechnung und ISO-8601-Kalenderwochen (KW)
 - Direkte Offline-Terminerkennung: Text im Browser oder in E-Mails markieren („Als Termin vorschlagen“), teilen oder .ics-Dateien direkt öffnen
+- Vollständig auf Deutsch und Englisch, 100 % Open Source (GPL-3.0-or-later), ohne Werbung und ohne Tracker

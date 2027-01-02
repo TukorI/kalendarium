@@ -24,11 +24,16 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +44,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -58,20 +64,26 @@ import com.example.domain.formatDisplayTitle
 import com.example.domain.isBirthday
 import com.example.ui.CalendarViewMode
 import com.example.ui.CalendarViewModel
+import com.example.ui.components.AdaptiveSupportingCalendarPane
+import com.example.ui.components.AdaptiveWidthClass
 import com.example.ui.components.KalendariumBottomBar
 import com.example.ui.components.KalendariumMotion
+import com.example.ui.components.KalendariumNavigationRail
 import com.example.ui.components.KalendariumTopBar
+import com.example.ui.components.adaptiveWidthClassFor
 import com.example.ui.screens.AgendaViewScreen
 import com.example.ui.screens.DayTimelineScreen
 import com.example.ui.screens.MonthViewScreen
 import com.example.ui.screens.WeekViewScreen
 import com.example.ui.screens.YearViewScreen
 import com.example.ui.sheets.CalendarsAndCalDavSheet
+import com.example.ui.sheets.EventDetailPane
 import com.example.ui.sheets.EventDetailSheet
 import com.example.ui.sheets.EventEditorSheet
 import com.example.ui.sheets.SearchSheet
 import com.example.ui.sheets.SettingsAndFossSheet
 import com.example.ui.theme.KalenderTheme
+import com.example.ui.theme.LocalKalenderColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -162,6 +174,8 @@ fun KalenderApp(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotificationPermission = checkNotificationPermission(context)
                 viewModel.onAppResumed()
+            } else if (event == Lifecycle.Event.ON_STOP) {
+                viewModel.syncAppIcon()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -376,303 +390,416 @@ fun KalenderApp(
     val calendarMap = remember(state.calendars) { state.calendars.associateBy { it.id } }
 
     KalenderTheme(darkTheme = useDarkTheme) {
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            topBar = {
-                KalendariumTopBar(
-                    viewMode = state.viewMode,
-                    dayReturnMode = state.dayReturnMode,
-                    visibleMonth = state.visibleMonth,
-                    visibleYear = state.visibleYear,
-                    monthSplitMode = state.preferences.monthSplitMode,
-                    onBackClick = {
-                        when (state.viewMode) {
-                            CalendarViewMode.MONTH -> viewModel.setViewMode(CalendarViewMode.YEAR)
-                            CalendarViewMode.WEEK -> viewModel.setViewMode(CalendarViewMode.MONTH)
-                            CalendarViewMode.AGENDA -> viewModel.setViewMode(CalendarViewMode.MONTH)
-                            CalendarViewMode.DAY -> viewModel.navigateBackFromDayView()
-                            CalendarViewMode.YEAR -> Unit
-                        }
+        val ext = LocalKalenderColors.current
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val widthClass = adaptiveWidthClassFor(maxWidth.value)
+            val isCompact = widthClass == AdaptiveWidthClass.COMPACT
+            val isExpanded = widthClass == AdaptiveWidthClass.EXPANDED
+
+            BackHandler(enabled = isExpanded && detailEvent != null) {
+                detailEvent = null
+                detailOccurrence = null
+            }
+
+            val today = CalDate.today()
+            val isViewingToday = when (state.viewMode) {
+                CalendarViewMode.YEAR -> false
+                CalendarViewMode.AGENDA -> state.agendaAnchorDate == today
+                else -> state.selectedDate == today && state.visibleMonth == today.startOfMonth()
+            }
+
+            val openNewEventForSelectedDay = {
+                editingEvent = null
+                duplicateSourceEvent = null
+                pendingSuggestedDraft = null
+                editorIsBirthdayMode = false
+                editorInitialHour = 9
+                showEditorSheet = true
+            }
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (!isCompact) {
+                    KalendariumNavigationRail(
+                        viewMode = state.viewMode,
+                        isViewingToday = isViewingToday,
+                        onSelectViewMode = { targetMode -> viewModel.setViewMode(targetMode) },
+                        onTodayClick = { viewModel.jumpToToday() },
+                        onCalendarsClick = { showCalendarsSheet = true },
+                        onSettingsClick = { showSettingsSheet = true }
+                    )
+                }
+
+                Scaffold(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    topBar = {
+                        KalendariumTopBar(
+                            viewMode = state.viewMode,
+                            dayReturnMode = state.dayReturnMode,
+                            visibleMonth = state.visibleMonth,
+                            visibleYear = state.visibleYear,
+                            monthSplitMode = state.preferences.monthSplitMode,
+                            onBackClick = {
+                                when (state.viewMode) {
+                                    CalendarViewMode.MONTH -> viewModel.setViewMode(CalendarViewMode.YEAR)
+                                    CalendarViewMode.WEEK -> viewModel.setViewMode(CalendarViewMode.MONTH)
+                                    CalendarViewMode.AGENDA -> viewModel.setViewMode(CalendarViewMode.MONTH)
+                                    CalendarViewMode.DAY -> viewModel.navigateBackFromDayView()
+                                    CalendarViewMode.YEAR -> Unit
+                                }
+                            },
+                            onSelectViewMode = { targetMode, split ->
+                                if (split != null) {
+                                    viewModel.setMonthSplitMode(split)
+                                }
+                                viewModel.setViewMode(targetMode)
+                            },
+                            onSearchClick = { showSearchSheet = true },
+                            onAddEventClick = {
+                                editingEvent = null
+                                duplicateSourceEvent = null
+                                pendingSuggestedDraft = null
+                                editorIsBirthdayMode = false
+                                editorInitialHour = null
+                                showEditorSheet = true
+                            },
+                            onAddBirthdayClick = {
+                                editingEvent = null
+                                duplicateSourceEvent = null
+                                pendingSuggestedDraft = null
+                                editorIsBirthdayMode = true
+                                editorInitialHour = null
+                                showEditorSheet = true
+                            }
+                        )
                     },
-                    onSelectViewMode = { targetMode, split ->
-                        if (split != null) {
-                            viewModel.setMonthSplitMode(split)
+                    bottomBar = {
+                        if (isCompact) {
+                            KalendariumBottomBar(
+                                isViewingToday = isViewingToday,
+                                onTodayClick = { viewModel.jumpToToday() },
+                                onCalendarsClick = { showCalendarsSheet = true },
+                                onSettingsClick = { showSettingsSheet = true }
+                            )
                         }
-                        viewModel.setViewMode(targetMode)
-                    },
-                    onSearchClick = { showSearchSheet = true },
-                    onAddEventClick = {
+                    }
+                ) { innerPadding ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        ) {
+                            AnimatedContent(
+                                targetState = state.viewMode,
+                                transitionSpec = {
+                                    val drillingIn = targetState.ordinal > initialState.ordinal
+                                    if (drillingIn) {
+                                        (scaleIn(
+                                            initialScale = 0.94f,
+                                            animationSpec = KalendariumMotion.gentleSpring()
+                                        ) + fadeIn(tween(KalendariumMotion.STANDARD_MS))) togetherWith
+                                            (scaleOut(
+                                                targetScale = 1.05f,
+                                                animationSpec = tween(180)
+                                            ) + fadeOut(tween(150)))
+                                    } else {
+                                        (scaleIn(
+                                            initialScale = 1.05f,
+                                            animationSpec = KalendariumMotion.gentleSpring()
+                                        ) + fadeIn(tween(KalendariumMotion.STANDARD_MS))) togetherWith
+                                            (scaleOut(
+                                                targetScale = 0.94f,
+                                                animationSpec = tween(180)
+                                            ) + fadeOut(tween(150)))
+                                    }
+                                },
+                                label = "calendar_view_mode"
+                            ) { mode ->
+                                when (mode) {
+                                    CalendarViewMode.YEAR -> {
+                                        YearViewScreen(
+                                            year = state.visibleYear,
+                                            firstDayMonday = state.preferences.firstDayMonday,
+                                            onShiftYear = { viewModel.shiftYear(it) },
+                                            onMonthClick = { month -> viewModel.openMonth(state.visibleYear, month) }
+                                        )
+                                    }
+                                    CalendarViewMode.MONTH -> {
+                                        MonthViewScreen(
+                                            visibleMonth = state.visibleMonth,
+                                            selectedDate = state.selectedDate,
+                                            firstDayMonday = state.preferences.firstDayMonday,
+                                            showWeekNumbers = state.preferences.showWeekNumbers,
+                                            splitMode = state.preferences.monthSplitMode,
+                                            hasCalendarPermission = state.hasCalendarPermission,
+                                            occurrences = state.visibleOccurrences,
+                                            onShiftMonth = { viewModel.shiftMonth(it) },
+                                            onSelectDate = { viewModel.selectDate(it, switchToDayView = false) },
+                                            onOpenDayTimeline = { viewModel.selectDate(it, switchToDayView = true) },
+                                            onEventClick = { occ ->
+                                                detailEvent = occ.event
+                                                detailOccurrence = occ
+                                            },
+                                            onAddEventForSelectedDay = openNewEventForSelectedDay,
+                                            onRequestCalendarPermission = requestCalendarPermissions,
+                                            isTwoPane = isExpanded,
+                                            hideBuiltInSideAgenda = isExpanded && detailEvent != null
+                                        )
+                                    }
+                                    CalendarViewMode.WEEK -> {
+                                        WeekViewScreen(
+                                            selectedDate = state.selectedDate,
+                                            firstDayMonday = state.preferences.firstDayMonday,
+                                            showWeekNumbers = state.preferences.showWeekNumbers,
+                                            occurrences = state.visibleOccurrences,
+                                            onSelectDate = { viewModel.selectDate(it, switchToDayView = false) },
+                                            onOpenDayTimeline = { viewModel.selectDate(it, switchToDayView = true) },
+                                            onShiftWeek = { viewModel.shiftDay(it) },
+                                            onEventClick = { occ ->
+                                                detailEvent = occ.event
+                                                detailOccurrence = occ
+                                            },
+                                            onEmptyCellClick = { date, hour ->
+                                                viewModel.selectDate(date, switchToDayView = false)
+                                                editingEvent = null
+                                                duplicateSourceEvent = null
+                                                pendingSuggestedDraft = null
+                                                editorIsBirthdayMode = false
+                                                editorInitialHour = hour
+                                                showEditorSheet = true
+                                            },
+                                            onRescheduleEvent = { ev, newStart, newEnd ->
+                                                viewModel.rescheduleEvent(ev, newStart, newEnd)
+                                            }
+                                        )
+                                    }
+                                    CalendarViewMode.AGENDA -> {
+                                        AgendaViewScreen(
+                                            selectedDate = state.agendaAnchorDate,
+                                            daysAhead = state.agendaDaysAhead,
+                                            showWeekNumbers = state.preferences.showWeekNumbers,
+                                            occurrences = state.visibleOccurrences,
+                                            scrollToTopSignal = state.agendaScrollSignal,
+                                            onShiftWindow = { viewModel.shiftAgendaWindow(it) },
+                                            onLoadMoreDays = { viewModel.loadMoreAgendaDays() },
+                                            onOpenDayTimeline = { viewModel.selectDate(it, switchToDayView = true) },
+                                            onEventClick = { occ ->
+                                                detailEvent = occ.event
+                                                detailOccurrence = occ
+                                            },
+                                            onAddEventForDate = { date ->
+                                                viewModel.selectDate(date, switchToDayView = false)
+                                                editingEvent = null
+                                                duplicateSourceEvent = null
+                                                pendingSuggestedDraft = null
+                                                editorIsBirthdayMode = false
+                                                editorInitialHour = 9
+                                                showEditorSheet = true
+                                            }
+                                        )
+                                    }
+                                    CalendarViewMode.DAY -> {
+                                        DayTimelineScreen(
+                                            selectedDate = state.selectedDate,
+                                            firstDayMonday = state.preferences.firstDayMonday,
+                                            occurrences = state.visibleOccurrences,
+                                            onSelectDate = { viewModel.selectDate(it, switchToDayView = false) },
+                                            onShiftWeek = { viewModel.shiftDay(it) },
+                                            onEventClick = { occ ->
+                                                detailEvent = occ.event
+                                                detailOccurrence = occ
+                                            },
+                                            onEmptyHourClick = { hour ->
+                                                editingEvent = null
+                                                duplicateSourceEvent = null
+                                                pendingSuggestedDraft = null
+                                                editorIsBirthdayMode = false
+                                                editorInitialHour = hour
+                                                showEditorSheet = true
+                                            },
+                                            onRescheduleEvent = { ev, newStart, newEnd ->
+                                                viewModel.rescheduleEvent(ev, newStart, newEnd)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Expanded tablet/foldable right-hand supporting pane
+                        val activeDetailEv = detailEvent
+                        if (isExpanded && activeDetailEv != null) {
+                            val ev = state.events.firstOrNull { it.id == activeDetailEv.id } ?: activeDetailEv
+                            val cal = calendarMap[ev.unifiedCalendarId]
+                            val occ = detailOccurrence?.takeIf { it.event.id == ev.id }
+                            VerticalDivider(thickness = 0.5.dp, color = ext.separator)
+                            EventDetailPane(
+                                event = ev,
+                                calendar = cal,
+                                occurrence = occ,
+                                onDismiss = {
+                                    detailEvent = null
+                                    detailOccurrence = null
+                                },
+                                onEdit = {
+                                    editingEvent = ev
+                                    duplicateSourceEvent = null
+                                    pendingSuggestedDraft = null
+                                    editorIsBirthdayMode = false
+                                    detailEvent = null
+                                    detailOccurrence = null
+                                    showEditorSheet = true
+                                },
+                                onDuplicate = {
+                                    editingEvent = null
+                                    duplicateSourceEvent = ev.copy(
+                                        startMillis = occ?.startMillis ?: ev.startMillis,
+                                        endMillis = occ?.endMillis ?: ev.endMillis,
+                                        exDates = ""
+                                    )
+                                    pendingSuggestedDraft = null
+                                    editorIsBirthdayMode = false
+                                    detailEvent = null
+                                    detailOccurrence = null
+                                    showEditorSheet = true
+                                },
+                                onShare = {
+                                    shareEventText(context, ev, occ, cal?.name)
+                                },
+                                onDeleteSingleOccurrence = { occToDelete ->
+                                    viewModel.deleteSingleOccurrence(occToDelete)
+                                    detailEvent = null
+                                    detailOccurrence = null
+                                },
+                                onDelete = {
+                                    viewModel.deleteEvent(ev)
+                                    detailEvent = null
+                                    detailOccurrence = null
+                                },
+                                modifier = Modifier.width(380.dp)
+                            )
+                        } else if (isExpanded && (state.viewMode == CalendarViewMode.AGENDA || state.viewMode == CalendarViewMode.DAY)) {
+                            VerticalDivider(thickness = 0.5.dp, color = ext.separator)
+                            AdaptiveSupportingCalendarPane(
+                                visibleMonth = state.visibleMonth,
+                                selectedDate = state.selectedDate,
+                                firstDayMonday = state.preferences.firstDayMonday,
+                                occurrences = state.visibleOccurrences,
+                                onShiftMonth = { viewModel.shiftMonth(it) },
+                                onSelectDate = { date ->
+                                    viewModel.selectDate(date, switchToDayView = false)
+                                },
+                                onEventClick = { occ ->
+                                    detailEvent = occ.event
+                                    detailOccurrence = occ
+                                },
+                                onAddEventForSelectedDay = openNewEventForSelectedDay,
+                                modifier = Modifier.width(340.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (showEditorSheet) {
+                EventEditorSheet(
+                    existingEvent = editingEvent,
+                    duplicateSource = duplicateSourceEvent,
+                    suggestedDraft = pendingSuggestedDraft,
+                    isBirthdayMode = editorIsBirthdayMode,
+                    initialDate = state.selectedDate,
+                    initialHour = editorInitialHour,
+                    defaultDurationMinutes = state.preferences.defaultDurationMinutes,
+                    defaultReminderMinutes = state.preferences.defaultReminderMinutes,
+                    calendars = state.calendars,
+                    onRequestNotificationPermission = requestNotificationPermissionIfNeeded,
+                    onDismiss = {
+                        showEditorSheet = false
                         editingEvent = null
                         duplicateSourceEvent = null
                         pendingSuggestedDraft = null
                         editorIsBirthdayMode = false
-                        editorInitialHour = null
-                        showEditorSheet = true
                     },
-                    onAddBirthdayClick = {
+                    onSave = { existingEv, targetCal, title, loc, desc, sMillis, eMillis, allDay, rrule, reminderMins ->
+                        viewModel.saveEvent(
+                            existingEvent = existingEv,
+                            targetCalendar = targetCal,
+                            title = title,
+                            location = loc,
+                            description = desc,
+                            startMillis = sMillis,
+                            endMillis = eMillis,
+                            isAllDay = allDay,
+                            recurrenceRule = rrule,
+                            reminderMinutes = reminderMins
+                        )
+                        showEditorSheet = false
                         editingEvent = null
                         duplicateSourceEvent = null
                         pendingSuggestedDraft = null
-                        editorIsBirthdayMode = true
-                        editorInitialHour = null
-                        showEditorSheet = true
+                        editorIsBirthdayMode = false
                     }
                 )
-            },
-            bottomBar = {
-                val today = CalDate.today()
-                val isViewingToday = when (state.viewMode) {
-                    CalendarViewMode.YEAR -> false
-                    CalendarViewMode.AGENDA -> state.agendaAnchorDate == today
-                    else -> state.selectedDate == today && state.visibleMonth == today.startOfMonth()
-                }
-                KalendariumBottomBar(
-                    isViewingToday = isViewingToday,
-                    onTodayClick = { viewModel.jumpToToday() },
-                    onCalendarsClick = { showCalendarsSheet = true },
-                    onSettingsClick = { showSettingsSheet = true }
-                )
             }
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                AnimatedContent(
-                    targetState = state.viewMode,
-                    transitionSpec = {
-                        val drillingIn = targetState.ordinal > initialState.ordinal
-                        if (drillingIn) {
-                            (scaleIn(
-                                initialScale = 0.94f,
-                                animationSpec = KalendariumMotion.gentleSpring()
-                            ) + fadeIn(tween(KalendariumMotion.STANDARD_MS))) togetherWith
-                                (scaleOut(
-                                    targetScale = 1.05f,
-                                    animationSpec = tween(180)
-                                ) + fadeOut(tween(150)))
-                        } else {
-                            (scaleIn(
-                                initialScale = 1.05f,
-                                animationSpec = KalendariumMotion.gentleSpring()
-                            ) + fadeIn(tween(KalendariumMotion.STANDARD_MS))) togetherWith
-                                (scaleOut(
-                                    targetScale = 0.94f,
-                                    animationSpec = tween(180)
-                                ) + fadeOut(tween(150)))
-                        }
-                    },
-                    label = "calendar_view_mode"
-                ) { mode ->
-                    when (mode) {
-                        CalendarViewMode.YEAR -> {
-                            YearViewScreen(
-                                year = state.visibleYear,
-                                firstDayMonday = state.preferences.firstDayMonday,
-                                onShiftYear = { viewModel.shiftYear(it) },
-                                onMonthClick = { month -> viewModel.openMonth(state.visibleYear, month) }
+
+            if (!isExpanded) {
+                detailEvent?.let { selectedEv ->
+                    val ev = state.events.firstOrNull { it.id == selectedEv.id } ?: selectedEv
+                    val cal = calendarMap[ev.unifiedCalendarId]
+                    val occ = detailOccurrence?.takeIf { it.event.id == ev.id }
+                    EventDetailSheet(
+                        event = ev,
+                        calendar = cal,
+                        occurrence = occ,
+                        onDismiss = {
+                            detailEvent = null
+                            detailOccurrence = null
+                        },
+                        onEdit = {
+                            editingEvent = ev
+                            duplicateSourceEvent = null
+                            pendingSuggestedDraft = null
+                            editorIsBirthdayMode = false
+                            detailEvent = null
+                            detailOccurrence = null
+                            showEditorSheet = true
+                        },
+                        onDuplicate = {
+                            editingEvent = null
+                            duplicateSourceEvent = ev.copy(
+                                startMillis = occ?.startMillis ?: ev.startMillis,
+                                endMillis = occ?.endMillis ?: ev.endMillis,
+                                exDates = ""
                             )
+                            pendingSuggestedDraft = null
+                            editorIsBirthdayMode = false
+                            detailEvent = null
+                            detailOccurrence = null
+                            showEditorSheet = true
+                        },
+                        onShare = {
+                            shareEventText(context, ev, occ, cal?.name)
+                        },
+                        onDeleteSingleOccurrence = { occToDelete ->
+                            viewModel.deleteSingleOccurrence(occToDelete)
+                            detailEvent = null
+                            detailOccurrence = null
+                        },
+                        onDelete = {
+                            viewModel.deleteEvent(ev)
+                            detailEvent = null
+                            detailOccurrence = null
                         }
-                        CalendarViewMode.MONTH -> {
-                            MonthViewScreen(
-                                visibleMonth = state.visibleMonth,
-                                selectedDate = state.selectedDate,
-                                firstDayMonday = state.preferences.firstDayMonday,
-                                showWeekNumbers = state.preferences.showWeekNumbers,
-                                splitMode = state.preferences.monthSplitMode,
-                                hasCalendarPermission = state.hasCalendarPermission,
-                                occurrences = state.visibleOccurrences,
-                                onShiftMonth = { viewModel.shiftMonth(it) },
-                                onSelectDate = { viewModel.selectDate(it, switchToDayView = false) },
-                                onOpenDayTimeline = { viewModel.selectDate(it, switchToDayView = true) },
-                                onEventClick = { occ ->
-                                    detailEvent = occ.event
-                                    detailOccurrence = occ
-                                },
-                                onAddEventForSelectedDay = {
-                                    editingEvent = null
-                                    duplicateSourceEvent = null
-                                    pendingSuggestedDraft = null
-                                    editorIsBirthdayMode = false
-                                    editorInitialHour = 9
-                                    showEditorSheet = true
-                                },
-                                onRequestCalendarPermission = requestCalendarPermissions
-                            )
-                        }
-                        CalendarViewMode.WEEK -> {
-                            WeekViewScreen(
-                                selectedDate = state.selectedDate,
-                                firstDayMonday = state.preferences.firstDayMonday,
-                                showWeekNumbers = state.preferences.showWeekNumbers,
-                                occurrences = state.visibleOccurrences,
-                                onSelectDate = { viewModel.selectDate(it, switchToDayView = false) },
-                                onOpenDayTimeline = { viewModel.selectDate(it, switchToDayView = true) },
-                                onShiftWeek = { viewModel.shiftDay(it) },
-                                onEventClick = { occ ->
-                                    detailEvent = occ.event
-                                    detailOccurrence = occ
-                                },
-                                onEmptyCellClick = { date, hour ->
-                                    viewModel.selectDate(date, switchToDayView = false)
-                                    editingEvent = null
-                                    duplicateSourceEvent = null
-                                    pendingSuggestedDraft = null
-                                    editorIsBirthdayMode = false
-                                    editorInitialHour = hour
-                                    showEditorSheet = true
-                                },
-                                onRescheduleEvent = { ev, newStart, newEnd ->
-                                    viewModel.rescheduleEvent(ev, newStart, newEnd)
-                                }
-                            )
-                        }
-                        CalendarViewMode.AGENDA -> {
-                            AgendaViewScreen(
-                                selectedDate = state.agendaAnchorDate,
-                                daysAhead = state.agendaDaysAhead,
-                                showWeekNumbers = state.preferences.showWeekNumbers,
-                                occurrences = state.visibleOccurrences,
-                                scrollToTopSignal = state.agendaScrollSignal,
-                                onShiftWindow = { viewModel.shiftAgendaWindow(it) },
-                                onLoadMoreDays = { viewModel.loadMoreAgendaDays() },
-                                onOpenDayTimeline = { viewModel.selectDate(it, switchToDayView = true) },
-                                onEventClick = { occ ->
-                                    detailEvent = occ.event
-                                    detailOccurrence = occ
-                                },
-                                onAddEventForDate = { date ->
-                                    viewModel.selectDate(date, switchToDayView = false)
-                                    editingEvent = null
-                                    duplicateSourceEvent = null
-                                    pendingSuggestedDraft = null
-                                    editorIsBirthdayMode = false
-                                    editorInitialHour = 9
-                                    showEditorSheet = true
-                                }
-                            )
-                        }
-                        CalendarViewMode.DAY -> {
-                            DayTimelineScreen(
-                                selectedDate = state.selectedDate,
-                                firstDayMonday = state.preferences.firstDayMonday,
-                                occurrences = state.visibleOccurrences,
-                                onSelectDate = { viewModel.selectDate(it, switchToDayView = false) },
-                                onShiftWeek = { viewModel.shiftDay(it) },
-                                onEventClick = { occ ->
-                                    detailEvent = occ.event
-                                    detailOccurrence = occ
-                                },
-                                onEmptyHourClick = { hour ->
-                                    editingEvent = null
-                                    duplicateSourceEvent = null
-                                    pendingSuggestedDraft = null
-                                    editorIsBirthdayMode = false
-                                    editorInitialHour = hour
-                                    showEditorSheet = true
-                                },
-                                onRescheduleEvent = { ev, newStart, newEnd ->
-                                    viewModel.rescheduleEvent(ev, newStart, newEnd)
-                                }
-                            )
-                        }
-                    }
+                    )
                 }
             }
-        }
-
-        if (showEditorSheet) {
-            EventEditorSheet(
-                existingEvent = editingEvent,
-                duplicateSource = duplicateSourceEvent,
-                suggestedDraft = pendingSuggestedDraft,
-                isBirthdayMode = editorIsBirthdayMode,
-                initialDate = state.selectedDate,
-                initialHour = editorInitialHour,
-                defaultDurationMinutes = state.preferences.defaultDurationMinutes,
-                defaultReminderMinutes = state.preferences.defaultReminderMinutes,
-                calendars = state.calendars,
-                onRequestNotificationPermission = requestNotificationPermissionIfNeeded,
-                onDismiss = {
-                    showEditorSheet = false
-                    editingEvent = null
-                    duplicateSourceEvent = null
-                    pendingSuggestedDraft = null
-                    editorIsBirthdayMode = false
-                },
-                onSave = { existingEv, targetCal, title, loc, desc, sMillis, eMillis, allDay, rrule, reminderMins ->
-                    viewModel.saveEvent(
-                        existingEvent = existingEv,
-                        targetCalendar = targetCal,
-                        title = title,
-                        location = loc,
-                        description = desc,
-                        startMillis = sMillis,
-                        endMillis = eMillis,
-                        isAllDay = allDay,
-                        recurrenceRule = rrule,
-                        reminderMinutes = reminderMins
-                    )
-                    showEditorSheet = false
-                    editingEvent = null
-                    duplicateSourceEvent = null
-                    pendingSuggestedDraft = null
-                    editorIsBirthdayMode = false
-                }
-            )
-        }
-
-        detailEvent?.let { selectedEv ->
-            val ev = state.events.firstOrNull { it.id == selectedEv.id } ?: selectedEv
-            val cal = calendarMap[ev.unifiedCalendarId]
-            val occ = detailOccurrence?.takeIf { it.event.id == ev.id }
-            EventDetailSheet(
-                event = ev,
-                calendar = cal,
-                occurrence = occ,
-                onDismiss = {
-                    detailEvent = null
-                    detailOccurrence = null
-                },
-                onEdit = {
-                    editingEvent = ev
-                    duplicateSourceEvent = null
-                    pendingSuggestedDraft = null
-                    editorIsBirthdayMode = false
-                    detailEvent = null
-                    detailOccurrence = null
-                    showEditorSheet = true
-                },
-                onDuplicate = {
-                    editingEvent = null
-                    duplicateSourceEvent = ev.copy(
-                        startMillis = occ?.startMillis ?: ev.startMillis,
-                        endMillis = occ?.endMillis ?: ev.endMillis,
-                        exDates = ""
-                    )
-                    pendingSuggestedDraft = null
-                    editorIsBirthdayMode = false
-                    detailEvent = null
-                    detailOccurrence = null
-                    showEditorSheet = true
-                },
-                onShare = {
-                    shareEventText(context, ev, occ, cal?.name)
-                },
-                onDeleteSingleOccurrence = { occToDelete ->
-                    viewModel.deleteSingleOccurrence(occToDelete)
-                    detailEvent = null
-                    detailOccurrence = null
-                },
-                onDelete = {
-                    viewModel.deleteEvent(ev)
-                    detailEvent = null
-                    detailOccurrence = null
-                }
-            )
-        }
 
         if (showSearchSheet) {
             SearchSheet(
@@ -740,6 +867,7 @@ fun KalenderApp(
                 onThemeChange = { viewModel.setThemePreference(it) },
                 onFirstDayMondayChange = { viewModel.setFirstDayMonday(it) },
                 onShowWeekNumbersChange = { viewModel.setShowWeekNumbers(it) },
+                onDynamicAppIconChange = { viewModel.setDynamicAppIcon(it) },
                 onDefaultDurationChange = { viewModel.setDefaultDurationMinutes(it) },
                 onDefaultReminderChange = { viewModel.setDefaultReminderMinutes(it) },
                 onHolidayRegionChange = { viewModel.setHolidayRegion(it) },
@@ -764,6 +892,7 @@ fun KalenderApp(
                     restoreBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                 }
             )
+        }
         }
     }
 }

@@ -1,18 +1,20 @@
-Kalendarium is a 100% open-source, tracker-free Android calendar app featuring a clean, minimalist dark and light design, native DAVx⁵ integration, and direct CalDAV synchronization.
+Kalendarium is an open-source, ad-free, tracker-free Android calendar app featuring a clean, minimalist dark and light design, native DAVx⁵ integration, and direct CalDAV synchronization.
 
 Features:
-- Year overview, Month view (split agenda and full-grid), swipeable 7-day Week view, and 24-hour Day timeline with overlap layout
-- Long-press & vertical drag-to-reschedule events on the day timeline in 15-minute snaps
-- Local event reminders & notifications (with VALARM .ics/CalDAV sync, no restricted SCHEDULE_EXACT_ALARM permission)
+- Dynamic app icon: Displays the current day of the month (1–31) behind the Kalendarium logo on your home screen (toggleable in Settings)
+- Agenda, Year, Month (split agenda and full-grid), swipeable 7-day Week, and 24-hour Day timeline views with overlap layout
+- Adaptive two-pane layout for tablets & foldables with navigation rail, side-by-side event details, and mini-month sidebar
+- Long-press drag-to-reschedule events in both Day and Week views in 15-minute snaps
+- Local event reminders with snooze actions (+15 min / +1 hr) and VALARM .ics/CalDAV sync
 - Home screen widgets: Agenda widget and compact Today card
 - 100% offline public holidays for Germany (all 16 federal states), Austria, and Switzerland
-- Extended recurrence rules (weekdays Mon–Fri, biweekly, end by date or occurrence count)
+- Extended recurrence rules (weekdays Mon–Fri, biweekly, end by date or occurrence count) and single-occurrence deletion
+- Local offline JSON backup & restore (excluding credentials) plus .ics import and export
 - Duplicate & share events plus clickable locations (maps), URLs, and phone numbers in notes
 - Configurable background CalDAV sync via WorkManager (Off, 1h, 3h, 6h, 24h)
-- Full German and English localization
-- 100% Open Source (GPL-3.0-or-later) with zero Google Play Services, zero Firebase, and zero trackers
 - Native DAVx⁵ and Android system calendar integration via CalendarContract
 - Optional direct CalDAV sync over strict HTTPS (Nextcloud, Radicale, Baïkal, Mailbox.org, Posteo, Fastmail) with support for user-installed CA certificates
 - Hardware-backed encryption for stored CalDAV credentials using Android Keystore (AES-256-GCM)
-- Local offline calendars, birthdays with automatic age calculation, ISO-8601 week numbers, and .ics import/export
+- Local offline calendars, birthdays with automatic age calculation, and ISO-8601 week numbers
 - 100% offline smart event extraction from selected text, share intents, and .ics files
+- Full German and English localization, 100% Open Source (GPL-3.0-or-later), zero ads, and zero trackers

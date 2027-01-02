@@ -387,6 +387,9 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             viewMode.value = CalendarViewMode.DAY
+        } else if (viewMode.value == CalendarViewMode.AGENDA) {
+            agendaAnchorDate.value = date
+            agendaScrollSignal.value += 1
         }
     }
 
@@ -498,6 +501,25 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                 if (en) "Background CalDAV sync: every ${hours}h" else "Hintergrund-Sync: alle $hours Std."
             }
         }
+    }
+
+    fun setDynamicAppIcon(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setDynamicAppIcon(enabled)
+            val en = CalDate.isEnglishLocale()
+            statusMessage.value = if (enabled) {
+                if (en) "App icon updates to today's date when closing the app"
+                else "App-Icon zeigt beim Schließen automatisch das heutige Datum"
+            } else {
+                if (en) "App icon resets to static logo when closing the app"
+                else "App-Icon wechselt beim Schließen zurück zum klassischen Logo"
+            }
+        }
+    }
+
+    fun syncAppIcon() {
+        val enabled = uiState.value.preferences.dynamicAppIcon
+        DynamicIconManager.syncIcon(appContext, enabled)
     }
 
     fun setCalendarVisibility(calendar: UnifiedCalendar, visible: Boolean) {
@@ -1075,6 +1097,7 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
                     val (calCount, eventCount) = repository.restoreLocalBackupCalendars(payload.calendars)
                     prefsRepository.applyBackupPreferences(restoredPrefs)
                     CalDavSyncScheduler.schedule(appContext, restoredPrefs.calDavSyncIntervalHours)
+                    DynamicIconManager.syncIcon(appContext, restoredPrefs.dynamicAppIcon)
                     refreshBackgroundArtifacts()
                     statusMessage.value = if (en) {
                         "Backup restored: $calCount calendars, $eventCount events"

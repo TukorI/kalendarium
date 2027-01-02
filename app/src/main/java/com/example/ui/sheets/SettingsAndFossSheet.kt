@@ -18,15 +18,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.LocalCafe
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,12 +49,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.ThemePreference
 import com.example.data.local.UserPreferences
@@ -61,8 +62,6 @@ import com.example.domain.CalDate
 import com.example.domain.HolidayRegion
 import com.example.domain.ReminderOption
 import com.example.ui.theme.LocalKalenderColors
-
-private const val SUPPORT_URL = "https://buymeacoffee.com/tukori"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,6 +73,7 @@ fun SettingsAndFossSheet(
     onThemeChange: (ThemePreference) -> Unit,
     onFirstDayMondayChange: (Boolean) -> Unit,
     onShowWeekNumbersChange: (Boolean) -> Unit,
+    onDynamicAppIconChange: (Boolean) -> Unit = {},
     onDefaultDurationChange: (Int) -> Unit,
     onDefaultReminderChange: (Int?) -> Unit = {},
     onHolidayRegionChange: (HolidayRegion) -> Unit = {},
@@ -82,7 +82,6 @@ fun SettingsAndFossSheet(
     onRestoreBackupClick: () -> Unit = {}
 ) {
     val ext = LocalKalenderColors.current
-    val uriHandler = LocalUriHandler.current
     val en = CalDate.isEnglishLocale()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showThemeMenu by remember { mutableStateOf(false) }
@@ -90,6 +89,7 @@ fun SettingsAndFossSheet(
     var showDefaultReminderMenu by remember { mutableStateOf(false) }
     var showHolidayMenu by remember { mutableStateOf(false) }
     var showSyncMenu by remember { mutableStateOf(false) }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
 
     val syncIntervalOptions = listOf(
         0 to stringResource(R.string.settings_sync_off),
@@ -243,6 +243,34 @@ fun SettingsAndFossSheet(
                             checked = preferences.showWeekNumbers,
                             onCheckedChange = onShowWeekNumbersChange,
                             colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF30D158))
+                        )
+                    }
+
+                    HorizontalDivider(thickness = 0.5.dp, color = ext.separator, modifier = Modifier.padding(start = 16.dp))
+
+                    // Dynamic day number app icon toggle
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .testTag("settings_dynamic_icon_row"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.settings_dynamic_icon), style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = stringResource(R.string.settings_dynamic_icon_sub),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = preferences.dynamicAppIcon,
+                            onCheckedChange = onDynamicAppIconChange,
+                            colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF30D158)),
+                            modifier = Modifier.testTag("settings_dynamic_icon_switch")
                         )
                     }
 
@@ -573,9 +601,9 @@ fun SettingsAndFossSheet(
                         tint = Color(0xFF30D158),
                         title = if (en) "0 Trackers · 0 Telemetry · 0 Ads" else "0 Tracker · 0 Telemetrie · 0 Werbung",
                         subtitle = if (en) {
-                            "No Google Play Services, no Firebase, no analytics SDKs. Built for F-Droid and IzzyOnDroid."
+                            "Your calendar data stays on your device. No analytics SDKs, no telemetry, and no advertising."
                         } else {
-                            "Keine Google Play Services, kein Firebase, keine Analyse-SDKs. Entwickelt für F-Droid und IzzyOnDroid."
+                            "Deine Kalenderdaten bleiben auf deinem Gerät. Keine Analyse-SDKs, keine Telemetrie und keine Werbung."
                         }
                     )
                     HorizontalDivider(thickness = 0.5.dp, color = ext.separator, modifier = Modifier.padding(start = 50.dp))
@@ -591,58 +619,94 @@ fun SettingsAndFossSheet(
                     )
                     HorizontalDivider(thickness = 0.5.dp, color = ext.separator, modifier = Modifier.padding(start = 50.dp))
                     FossInfoRow(
-                        icon = Icons.Rounded.VerifiedUser,
-                        tint = Color(0xFF0A84FF),
-                        title = if (en) "Version 1.0.0 (FOSS)" else "Version 1.0.0 (FOSS)",
-                        subtitle = if (en) "Package: de.kalendarium.app" else "Paket: de.kalendarium.app"
+                        icon = Icons.Rounded.CheckCircle,
+                        tint = ext.accentRed,
+                        title = if (en) "Open Source (GPL-3.0-or-later)" else "Open Source (GPL-3.0-or-later)",
+                        subtitle = if (en) {
+                            "Built on open standards (CalDAV RFC 4791 & iCalendar RFC 5545) with full offline support."
+                        } else {
+                            "Basiert auf offenen Standards (CalDAV RFC 4791 & iCalendar RFC 5545) und funktioniert vollständig offline."
+                        }
                     )
-                }
-
-                Spacer(modifier = Modifier.height(22.dp))
-
-                SectionHeader(stringResource(R.string.settings_section_support))
-                GroupedFormCard(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    HorizontalDivider(thickness = 0.5.dp, color = ext.separator, modifier = Modifier.padding(start = 50.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
-                            .clickable {
-                                runCatching { uriHandler.openUri(SUPPORT_URL) }
-                            }
+                            .clickable { showPrivacyDialog = true }
                             .padding(horizontal = 16.dp, vertical = 12.dp)
-                            .testTag("settings_support_link_row"),
+                            .testTag("settings_privacy_policy_row"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.LocalCafe,
+                            imageVector = Icons.Rounded.Policy,
                             contentDescription = null,
-                            tint = ext.accentRed,
+                            tint = Color(0xFF30D158),
                             modifier = Modifier.size(22.dp)
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = stringResource(R.string.support_title),
+                                text = stringResource(R.string.settings_privacy_policy_title),
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = stringResource(R.string.support_subtitle),
+                                text = stringResource(R.string.settings_privacy_policy_sub),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
                     }
+                    HorizontalDivider(thickness = 0.5.dp, color = ext.separator, modifier = Modifier.padding(start = 50.dp))
+                    FossInfoRow(
+                        icon = Icons.Rounded.Info,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        title = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        subtitle = if (en) {
+                            "Package: ${BuildConfig.APPLICATION_ID}"
+                        } else {
+                            "Paket: ${BuildConfig.APPLICATION_ID}"
+                        }
+                    )
                 }
             }
         }
+    }
+
+    if (showPrivacyDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyDialog = false },
+            title = { Text(stringResource(R.string.settings_privacy_policy_title)) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        text = if (en) {
+                            "Kalendarium does not collect, share, or sell any personal data. There are no ads, trackers, or analytics SDKs.\n\n" +
+                                "• Local storage: All local calendars, events, reminders, and settings stay strictly on your device (cloud backup is disabled).\n\n" +
+                                "• Calendar permission (optional): Used solely to read and edit Android system / DAVx⁵ calendars locally.\n\n" +
+                                "• Notifications (optional): Used solely for local event reminders.\n\n" +
+                                "• Internet (optional): Used exclusively when you manually add an HTTPS CalDAV server. Credentials are encrypted via Android Keystore (AES-256-GCM).\n\n" +
+                                "• Deletion: You can delete any calendar or event inside the app or uninstall the app to erase all local data."
+                        } else {
+                            "Kalendarium erhebt, teilt oder verkauft keinerlei personenbezogene Daten. Es gibt keine Werbung, keine Tracker und keine Analyse-SDKs.\n\n" +
+                                "• Lokale Speicherung: Alle lokalen Kalender, Termine, Erinnerungen und Einstellungen bleiben ausschließlich auf deinem Gerät (Cloud-Backup ist deaktiviert).\n\n" +
+                                "• Kalender-Berechtigung (optional): Dient ausschließlich zum lokalen Lesen und Bearbeiten von System- und DAVx⁵-Kalendern.\n\n" +
+                                "• Benachrichtigungen (optional): Dienen ausschließlich für lokale Termin-Erinnerungen.\n\n" +
+                                "• Internet (optional): Wird nur genutzt, wenn du selbst ein HTTPS-CalDAV-Konto einrichtest. Zugangsdaten werden über den Android Keystore (AES-256-GCM) verschlüsselt.\n\n" +
+                                "• Löschung: Du kannst Termine/Kalender jederzeit in der App entfernen oder alle lokalen Daten durch Deinstallation vollständig löschen."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPrivacyDialog = false }) {
+                    Text(stringResource(R.string.action_done), color = ext.accentRed, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
     }
 }
 

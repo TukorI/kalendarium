@@ -1,8 +1,7 @@
 - Initial release of Kalendarium (v1.0.0)
-- Year, Month, swipeable Week, and 24-hour Day timeline views in dark and light themes
-- Long-press drag-to-reschedule on the day timeline in 15-minute snaps
-- Local event reminders (with VALARM sync) and home screen widgets (Agenda & Today)
-- Offline D/A/CH public holidays (all 16 German states, AT, CH) and extended recurrence rules (Mon–Fri, biweekly, until/count)
-- Duplicate & share events, clickable locations/URLs/phone numbers, and background CalDAV sync (WorkManager)
-- Full German and English localization
-- 100% Open Source (GPL-3.0), tracker-free, no Google Play Services
+- Dynamic app icon showing the current day (1–31) with the Kalendarium logo
+- Agenda, Year, Month, Week, and 24-hour Day timeline views (dark & light)
+- Drag & drop rescheduling in Day and Week views (15-minute snaps)
+- Local event reminders with snooze plus home screen widgets
+- Offline D/A/CH holidays, local JSON backups, DAVx⁵ & CalDAV sync
+- 100% Open Source (GPL-3.0), ad-free & tracker-free

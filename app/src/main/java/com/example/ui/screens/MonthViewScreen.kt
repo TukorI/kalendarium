@@ -44,6 +44,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -99,6 +100,8 @@ fun MonthViewScreen(
     onEventClick: (UnifiedOccurrence) -> Unit,
     onAddEventForSelectedDay: () -> Unit,
     onRequestCalendarPermission: () -> Unit,
+    isTwoPane: Boolean = false,
+    hideBuiltInSideAgenda: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalKalenderColors.current
@@ -272,249 +275,292 @@ fun MonthViewScreen(
             }
         }
 
-        // Weekday Header Row (localized)
-        val baseInitials = CalDate.weekdaysInitialLocalized()
-        val weekdayLabels = if (firstDayMonday) {
-            baseInitials
-        } else {
-            listOf(baseInitials.last()) + baseInitials.dropLast(1)
-        }
+        val effectiveGridSplitStyle = splitMode && !isTwoPane
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (showWeekNumbers) {
-                Text(
-                    text = CalDate.weekPrefixLocalized(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ext.tertiaryText,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.width(26.dp)
-                )
-            }
-            weekdayLabels.forEachIndexed { idx, label ->
-                val isWeekend = if (firstDayMonday) idx >= 5 else (idx == 0 || idx == 6)
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (isWeekend) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onBackground,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
+        val gridContent: @Composable (Modifier) -> Unit = { gridMod ->
+            Column(modifier = gridMod) {
+                // Weekday Header Row (localized)
+                val baseInitials = CalDate.weekdaysInitialLocalized()
+                val weekdayLabels = if (firstDayMonday) {
+                    baseInitials
+                } else {
+                    listOf(baseInitials.last()) + baseInitials.dropLast(1)
+                }
 
-        HorizontalDivider(thickness = 0.5.dp, color = ext.separator)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (showWeekNumbers) {
+                        Text(
+                            text = CalDate.weekPrefixLocalized(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.tertiaryText,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.width(26.dp)
+                        )
+                    }
+                    weekdayLabels.forEachIndexed { idx, label ->
+                        val isWeekend = if (firstDayMonday) idx >= 5 else (idx == 0 || idx == 6)
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isWeekend) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onBackground,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
 
-        // Calendar Grid with Horizontal Pager for smooth swiping between months
-        HorizontalPager(
-            state = pagerState,
-            beyondViewportPageCount = 1,
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (!splitMode) Modifier.weight(1f) else Modifier)
-        ) { page ->
-            val pageMonth = anchorMonth.plusMonths(page - MONTH_PAGER_ORIGIN)
-            val firstOfPageMonth = pageMonth.startOfMonth()
-            val daysInPageMonth = firstOfPageMonth.daysInMonth()
-            val pageLeadingEmpty = if (firstDayMonday) {
-                firstOfPageMonth.dayOfWeekIso() - 1
-            } else {
-                val iso = firstOfPageMonth.dayOfWeekIso()
-                if (iso == 7) 0 else iso
-            }
-            val pageTotalCells = pageLeadingEmpty + daysInPageMonth
-            val pageWeekCount = if (splitMode) 6 else ((pageTotalCells + 6) / 7).coerceAtLeast(5)
-            val pageGridStartDate = firstOfPageMonth.plusDays(-pageLeadingEmpty)
+                HorizontalDivider(thickness = 0.5.dp, color = ext.separator)
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(if (!splitMode) Modifier.fillMaxHeight() else Modifier)
-            ) {
-                for (weekIdx in 0 until pageWeekCount) {
-                    val weekFirstDate = pageGridStartDate.plusDays(weekIdx * 7)
-                    Row(
+                // Calendar Grid with Horizontal Pager for smooth swiping between months
+                HorizontalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = 1,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (!effectiveGridSplitStyle) Modifier.weight(1f) else Modifier)
+                ) { page ->
+                    val pageMonth = anchorMonth.plusMonths(page - MONTH_PAGER_ORIGIN)
+                    val firstOfPageMonth = pageMonth.startOfMonth()
+                    val daysInPageMonth = firstOfPageMonth.daysInMonth()
+                    val pageLeadingEmpty = if (firstDayMonday) {
+                        firstOfPageMonth.dayOfWeekIso() - 1
+                    } else {
+                        val iso = firstOfPageMonth.dayOfWeekIso()
+                        if (iso == 7) 0 else iso
+                    }
+                    val pageTotalCells = pageLeadingEmpty + daysInPageMonth
+                    val pageWeekCount = if (effectiveGridSplitStyle) 6 else ((pageTotalCells + 6) / 7).coerceAtLeast(5)
+                    val pageGridStartDate = firstOfPageMonth.plusDays(-pageLeadingEmpty)
+
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .then(if (!splitMode) Modifier.weight(1f) else Modifier)
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.Top
+                            .then(if (!effectiveGridSplitStyle) Modifier.fillMaxHeight() else Modifier)
                     ) {
-                        if (showWeekNumbers) {
-                            Box(
+                        for (weekIdx in 0 until pageWeekCount) {
+                            val weekFirstDate = pageGridStartDate.plusDays(weekIdx * 7)
+                            Row(
                                 modifier = Modifier
-                                    .width(26.dp)
-                                    .padding(top = 10.dp),
-                                contentAlignment = Alignment.Center
+                                    .fillMaxWidth()
+                                    .then(if (!effectiveGridSplitStyle) Modifier.weight(1f) else Modifier)
+                                    .padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.Top
                             ) {
-                                val kwReferenceDate = if (firstDayMonday) weekFirstDate else weekFirstDate.plusDays(1)
-                                Text(
-                                    text = kwReferenceDate.isoWeekNumber().toString(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ext.tertiaryText
-                                )
-                            }
-                        }
-
-                        for (col in 0 until 7) {
-                            val cellDate = weekFirstDate.plusDays(col)
-                            val isInCurrentMonth = cellDate.month == pageMonth.month && cellDate.year == pageMonth.year
-                            val isToday = cellDate == today
-                            val isSelected = cellDate == selectedDate
-                            val dayEvents = if (isInCurrentMonth) occurrencesByDate[cellDate].orEmpty() else emptyList()
-
-                            MonthDayCell(
-                                date = cellDate,
-                                isInCurrentMonth = isInCurrentMonth,
-                                isToday = isToday,
-                                isSelected = isSelected,
-                                splitMode = splitMode,
-                                dayOccurrences = dayEvents,
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (isSelected && isInCurrentMonth) {
-                                        onOpenDayTimeline(cellDate)
-                                    } else {
-                                        onSelectDate(cellDate)
+                                if (showWeekNumbers) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(26.dp)
+                                            .padding(top = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        val kwReferenceDate = if (firstDayMonday) weekFirstDate else weekFirstDate.plusDays(1)
+                                        Text(
+                                            text = kwReferenceDate.isoWeekNumber().toString(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ext.tertiaryText
+                                        )
                                     }
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
+                                }
+
+                                for (col in 0 until 7) {
+                                    val cellDate = weekFirstDate.plusDays(col)
+                                    val isInCurrentMonth = cellDate.month == pageMonth.month && cellDate.year == pageMonth.year
+                                    val isToday = cellDate == today
+                                    val isSelected = cellDate == selectedDate
+                                    val dayEvents = if (isInCurrentMonth) occurrencesByDate[cellDate].orEmpty() else emptyList()
+
+                                    MonthDayCell(
+                                        date = cellDate,
+                                        isInCurrentMonth = isInCurrentMonth,
+                                        isToday = isToday,
+                                        isSelected = isSelected,
+                                        splitMode = effectiveGridSplitStyle,
+                                        dayOccurrences = dayEvents,
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            if (isSelected && isInCurrentMonth) {
+                                                onOpenDayTimeline(cellDate)
+                                            } else {
+                                                onSelectDate(cellDate)
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                            HorizontalDivider(thickness = 0.5.dp, color = ext.separator.copy(alpha = 0.6f))
                         }
                     }
-                    HorizontalDivider(thickness = 0.5.dp, color = ext.separator.copy(alpha = 0.6f))
                 }
             }
         }
 
-        // Split Mode: Smoothly transitioning Day Agenda List directly below the month grid
-        if (splitMode) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        val agendaContent: @Composable (Modifier) -> Unit = { agendaMod ->
+            Column(modifier = agendaMod) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AnimatedContent(
+                        targetState = selectedDate,
+                        transitionSpec = {
+                            val dir = if (targetState >= initialState) 1 else -1
+                            (slideInHorizontally(
+                                animationSpec = KalendariumMotion.snappySpring(),
+                                initialOffsetX = { dir * (it / 6) }
+                            ) + fadeIn(tween(KalendariumMotion.FAST_MS))) togetherWith
+                                (slideOutHorizontally(
+                                    animationSpec = tween(120),
+                                    targetOffsetX = { -dir * (it / 6) }
+                                ) + fadeOut(tween(100)))
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = "agenda_date_header"
+                    ) { date ->
+                        Text(
+                            text = date.formatGermanFull(),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (date == today) ext.accentRed else MaterialTheme.colorScheme.onBackground,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.day_view_link),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ext.accentRed,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onOpenDayTimeline(selectedDate) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("open_day_timeline_link")
+                    )
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = ext.separator)
+
                 AnimatedContent(
                     targetState = selectedDate,
                     transitionSpec = {
                         val dir = if (targetState >= initialState) 1 else -1
                         (slideInHorizontally(
-                            animationSpec = KalendariumMotion.snappySpring(),
-                            initialOffsetX = { dir * (it / 6) }
-                        ) + fadeIn(tween(KalendariumMotion.FAST_MS))) togetherWith
+                            animationSpec = KalendariumMotion.gentleSpring(),
+                            initialOffsetX = { dir * (it / 8) }
+                        ) + fadeIn(tween(200))) togetherWith
                             (slideOutHorizontally(
-                                animationSpec = tween(120),
-                                targetOffsetX = { -dir * (it / 6) }
-                            ) + fadeOut(tween(100)))
+                                animationSpec = tween(150),
+                                targetOffsetX = { -dir * (it / 8) }
+                            ) + fadeOut(tween(120)))
                     },
-                    modifier = Modifier.weight(1f),
-                    label = "agenda_date_header"
-                ) { date ->
-                    Text(
-                        text = date.formatGermanFull(),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (date == today) ext.accentRed else MaterialTheme.colorScheme.onBackground,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.day_view_link),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = ext.accentRed,
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onOpenDayTimeline(selectedDate) }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                        .testTag("open_day_timeline_link")
-                )
-            }
-            HorizontalDivider(thickness = 0.5.dp, color = ext.separator)
-
-            AnimatedContent(
-                targetState = selectedDate,
-                transitionSpec = {
-                    val dir = if (targetState >= initialState) 1 else -1
-                    (slideInHorizontally(
-                        animationSpec = KalendariumMotion.gentleSpring(),
-                        initialOffsetX = { dir * (it / 8) }
-                    ) + fadeIn(tween(200))) togetherWith
-                        (slideOutHorizontally(
-                            animationSpec = tween(150),
-                            targetOffsetX = { -dir * (it / 8) }
-                        ) + fadeOut(tween(120)))
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                label = "agenda_day_content"
-            ) { activeDate ->
-                val dayEvents = occurrencesByDate[activeDate].orEmpty()
-                if (dayEvents.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.EventNote,
-                                contentDescription = null,
-                                tint = ext.tertiaryText,
-                                modifier = Modifier.size(32.dp)
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = stringResource(R.string.no_events_day),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            FilledTonalButton(
-                                onClick = onAddEventForSelectedDay,
-                                modifier = Modifier.testTag("empty_day_add_button")
-                            ) {
+                        .fillMaxWidth()
+                        .weight(1f),
+                    label = "agenda_day_content"
+                ) { activeDate ->
+                    val dayEvents = occurrencesByDate[activeDate].orEmpty()
+                    if (dayEvents.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Add,
+                                    imageVector = Icons.AutoMirrored.Rounded.EventNote,
                                     contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
+                                    tint = ext.tertiaryText,
+                                    modifier = Modifier.size(32.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.create_event_cta))
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = stringResource(R.string.no_events_day),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                FilledTonalButton(
+                                    onClick = onAddEventForSelectedDay,
+                                    modifier = Modifier.testTag("empty_day_add_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(stringResource(R.string.create_event_cta))
+                                }
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(vertical = 8.dp)
+                        ) {
+                            itemsIndexed(
+                                items = dayEvents,
+                                key = { idx, it -> "${it.event.id}_${it.occurrenceDate.toIsoString()}_${it.startMillis}_$idx" }
+                            ) { _, occ ->
+                                AgendaEventRow(
+                                    occurrence = occ,
+                                    onClick = { onEventClick(occ) },
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(200),
+                                        placementSpec = KalendariumMotion.snappySpring(),
+                                        fadeOutSpec = tween(150)
+                                    )
+                                )
                             }
                         }
                     }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(vertical = 8.dp)
-                    ) {
-                        itemsIndexed(
-                            items = dayEvents,
-                            key = { idx, it -> "${it.event.id}_${it.occurrenceDate.toIsoString()}_${it.startMillis}_$idx" }
-                        ) { _, occ ->
-                            AgendaEventRow(
-                                occurrence = occ,
-                                onClick = { onEventClick(occ) },
-                                modifier = Modifier.animateItem(
-                                    fadeInSpec = tween(200),
-                                    placementSpec = KalendariumMotion.snappySpring(),
-                                    fadeOutSpec = tween(150)
-                                )
-                            )
-                        }
-                    }
                 }
+            }
+        }
+
+        if (isTwoPane) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .testTag("month_two_pane_row")
+            ) {
+                gridContent(
+                    Modifier
+                        .weight(1.35f)
+                        .fillMaxHeight()
+                )
+                if (!hideBuiltInSideAgenda) {
+                    VerticalDivider(thickness = 0.5.dp, color = ext.separator)
+                    agendaContent(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                }
+            }
+        } else {
+            gridContent(
+                Modifier
+                    .fillMaxWidth()
+                    .then(if (!effectiveGridSplitStyle) Modifier.weight(1f) else Modifier)
+            )
+            if (effectiveGridSplitStyle) {
+                agendaContent(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
             }
         }
     }

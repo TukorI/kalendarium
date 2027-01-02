@@ -88,11 +88,12 @@
     <string name="settings_sunday">Sunday</string>
     <string name="settings_week_numbers">Week numbers</string>
     <string name="settings_week_numbers_sub">Display ISO-8601 week numbers in the calendar grid</string>
+    <string name="settings_dynamic_icon">Live date on app icon</string>
+    <string name="settings_dynamic_icon_sub">Shows today\'s day (1–31) behind the K logo (turn off if your launcher resets icon position)</string>
     <string name="settings_default_duration">Default event duration</string>
-    <string name="settings_section_support">SUPPORT</string>
-    <string name="support_title">Support development</string>
-    <string name="support_subtitle">Optionally buy me a coffee at buymeacoffee.com/tukori</string>
-    <string name="settings_section_foss">PRIVACY &amp; OPEN SOURCE</string>
+    <string name="settings_section_foss">PRIVACY &amp; APP INFO</string>
+    <string name="settings_privacy_policy_title">Privacy Policy</string>
+    <string name="settings_privacy_policy_sub">View permissions and local data handling details</string>
 
     <!-- Widgets -->
     <string name="widget_agenda_name">Kalendarium Agenda</string>

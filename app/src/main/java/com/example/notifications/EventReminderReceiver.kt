@@ -12,6 +12,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.local.PreferencesRepository
+import com.example.ui.DynamicIconManager
 import com.example.widget.WidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -73,6 +75,8 @@ class EventReminderReceiver : BroadcastReceiver() {
                 val pendingResult = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
+                        val prefs = PreferencesRepository(context).getPreferencesOnce()
+                        DynamicIconManager.syncIcon(context, prefs.dynamicAppIcon)
                         ReminderScheduler.rescheduleAll(context)
                         WidgetUpdater.refreshAll(context)
                     } finally {

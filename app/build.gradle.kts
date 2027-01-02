@@ -39,7 +39,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -61,9 +62,9 @@ android {
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
-    // Disables Google Play's proprietary encrypted dependency metadata block for F-Droid / IzzyOnDroid
+    // Keep standalone GitHub APKs free of Play metadata while allowing Play Console SDK checks in AAB bundles
     includeInApk = false
-    includeInBundle = false
+    includeInBundle = true
   }
 }
 

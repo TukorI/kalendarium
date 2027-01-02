@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -88,7 +89,7 @@ internal fun isLikelyPhoneNumber(candidate: String): Boolean {
     return trimmed.count { it.isDigit() } in 7..16
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EventDetailSheet(
     event: UnifiedEvent,
@@ -101,9 +102,82 @@ fun EventDetailSheet(
     onDeleteSingleOccurrence: ((UnifiedOccurrence) -> Unit)? = null,
     onDelete: () -> Unit
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        sheetGesturesEnabled = false,
+        containerColor = MaterialTheme.colorScheme.background,
+        dragHandle = null
+    ) {
+        EventDetailBody(
+            event = event,
+            calendar = calendar,
+            occurrence = occurrence,
+            isInlinePane = false,
+            onDismiss = onDismiss,
+            onEdit = onEdit,
+            onDuplicate = onDuplicate,
+            onShare = onShare,
+            onDeleteSingleOccurrence = onDeleteSingleOccurrence,
+            onDelete = onDelete
+        )
+    }
+}
+
+/**
+ * Inline supporting pane variant of EventDetailSheet for Expanded tablet/foldable two-pane layouts.
+ */
+@Composable
+fun EventDetailPane(
+    event: UnifiedEvent,
+    calendar: UnifiedCalendar?,
+    occurrence: UnifiedOccurrence? = null,
+    onDismiss: () -> Unit,
+    onEdit: () -> Unit,
+    onDuplicate: () -> Unit = {},
+    onShare: () -> Unit = {},
+    onDeleteSingleOccurrence: ((UnifiedOccurrence) -> Unit)? = null,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = modifier
+            .fillMaxHeight()
+            .testTag("tablet_event_detail_pane")
+    ) {
+        EventDetailBody(
+            event = event,
+            calendar = calendar,
+            occurrence = occurrence,
+            isInlinePane = true,
+            onDismiss = onDismiss,
+            onEdit = onEdit,
+            onDuplicate = onDuplicate,
+            onShare = onShare,
+            onDeleteSingleOccurrence = onDeleteSingleOccurrence,
+            onDelete = onDelete
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EventDetailBody(
+    event: UnifiedEvent,
+    calendar: UnifiedCalendar?,
+    occurrence: UnifiedOccurrence? = null,
+    isInlinePane: Boolean,
+    onDismiss: () -> Unit,
+    onEdit: () -> Unit,
+    onDuplicate: () -> Unit = {},
+    onShare: () -> Unit = {},
+    onDeleteSingleOccurrence: ((UnifiedOccurrence) -> Unit)? = null,
+    onDelete: () -> Unit
+) {
     val ext = LocalKalenderColors.current
     val context = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val effectiveStartMillis = occurrence?.startMillis ?: event.startMillis
@@ -139,25 +213,18 @@ fun EventDetailSheet(
             .toList()
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        sheetGesturesEnabled = false,
-        containerColor = MaterialTheme.colorScheme.background,
-        dragHandle = null
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (isInlinePane) Modifier.fillMaxHeight() else Modifier.navigationBarsPadding())
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
                 TextButton(onClick = onDismiss) {
                     Text(
                         if (en) "Close" else "Schließen",
@@ -580,15 +647,14 @@ fun EventDetailSheet(
                 }
             }
         }
-    }
 
     if (showDeleteConfirm) {
         val occToDelete = occurrence
-        val canDeleteSingle = occToDelete != null &&
+        if (occToDelete != null &&
             rruleSpec.preset != RecurrencePreset.NONE &&
             onDeleteSingleOccurrence != null &&
             !event.isReadOnly
-        if (canDeleteSingle && occToDelete != null && onDeleteSingleOccurrence != null) {
+        ) {
             AlertDialog(
                 onDismissRequest = { showDeleteConfirm = false },
                 title = {

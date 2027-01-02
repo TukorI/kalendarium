@@ -33,7 +33,8 @@ data class UserPreferences(
     val hiddenSystemCalendarIds: Set<Long> = emptySet(),
     val holidayRegion: HolidayRegion = HolidayRegion.NONE,
     val holidaysVisible: Boolean = true,
-    val calDavSyncIntervalHours: Int = 0
+    val calDavSyncIntervalHours: Int = 0,
+    val dynamicAppIcon: Boolean = true
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -49,6 +50,7 @@ class PreferencesRepository(private val context: Context) {
         val HOLIDAY_REGION = stringPreferencesKey("holiday_region")
         val HOLIDAYS_VISIBLE = booleanPreferencesKey("holidays_visible")
         val CALDAV_SYNC_INTERVAL_HOURS = intPreferencesKey("caldav_sync_interval_hours")
+        val DYNAMIC_APP_ICON = booleanPreferencesKey("dynamic_app_icon")
     }
 
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -72,7 +74,8 @@ class PreferencesRepository(private val context: Context) {
             hiddenSystemCalendarIds = hiddenIds,
             holidayRegion = holidayRegion,
             holidaysVisible = prefs[Keys.HOLIDAYS_VISIBLE] ?: true,
-            calDavSyncIntervalHours = prefs[Keys.CALDAV_SYNC_INTERVAL_HOURS] ?: 0
+            calDavSyncIntervalHours = prefs[Keys.CALDAV_SYNC_INTERVAL_HOURS] ?: 0,
+            dynamicAppIcon = prefs[Keys.DYNAMIC_APP_ICON] ?: true
         )
     }
 
@@ -132,6 +135,10 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.CALDAV_SYNC_INTERVAL_HOURS] = hours.coerceAtLeast(0) }
     }
 
+    suspend fun setDynamicAppIcon(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.DYNAMIC_APP_ICON] = enabled }
+    }
+
     suspend fun applyBackupPreferences(restored: UserPreferences) {
         context.dataStore.edit { prefs ->
             prefs[Keys.THEME] = restored.themePreference.name
@@ -148,6 +155,7 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.HOLIDAY_REGION] = restored.holidayRegion.name
             prefs[Keys.HOLIDAYS_VISIBLE] = restored.holidaysVisible
             prefs[Keys.CALDAV_SYNC_INTERVAL_HOURS] = restored.calDavSyncIntervalHours.coerceAtLeast(0)
+            prefs[Keys.DYNAMIC_APP_ICON] = restored.dynamicAppIcon
         }
     }
 }

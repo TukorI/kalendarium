@@ -31,6 +31,9 @@ import com.example.domain.formatDisplayTitle
 import com.example.domain.isBirthday
 import com.example.notifications.ReminderScheduler
 import com.example.ui.CalendarViewModel
+import com.example.ui.DynamicIconManager
+import com.example.ui.components.AdaptiveWidthClass
+import com.example.ui.components.adaptiveWidthClassFor
 import com.example.ui.screens.buildAgendaSections
 import com.example.ui.screens.computeWeekDragTarget
 import com.example.ui.screens.layoutDayTimedOccurrences
@@ -1426,5 +1429,53 @@ class CalendarCoreTest {
         )
         val decoded = OfflineBackupCodec.decode(OfflineBackupCodec.encode(payload)).getOrThrow()
         assertEquals(1_765_000_000_123L, decoded.calendars.first().events.first().updatedAt)
+    }
+
+    @Test
+    fun `dynamicIconManager resolves static and clamped day aliases across all 32 entries`() {
+        assertEquals("com.example.LauncherAliasDefault", DynamicIconManager.targetAliasClass(false, 15))
+        assertEquals("com.example.LauncherAliasDay01", DynamicIconManager.targetAliasClass(true, 1))
+        assertEquals("com.example.LauncherAliasDay09", DynamicIconManager.targetAliasClass(true, 9))
+        assertEquals("com.example.LauncherAliasDay31", DynamicIconManager.targetAliasClass(true, 31))
+        // Clamps out-of-range days safely
+        assertEquals("com.example.LauncherAliasDay01", DynamicIconManager.dayAliasClass(0))
+        assertEquals("com.example.LauncherAliasDay31", DynamicIconManager.dayAliasClass(42))
+
+        val all = DynamicIconManager.allAliasClasses()
+        assertEquals(32, all.size)
+        assertEquals(32, all.toSet().size)
+        assertEquals(DynamicIconManager.DEFAULT_ALIAS_CLASS, all.first())
+    }
+
+    @Test
+    fun `offlineBackupCodec roundtrips dynamicAppIcon and defaults missing legacy key to true`() {
+        val prefsOff = UserPreferences(dynamicAppIcon = false)
+        val payload = BackupPayload(
+            version = BackupPayload.CURRENT_VERSION,
+            exportedAt = 1_700_000_000_000L,
+            preferences = BackupPreferences.fromUserPreferences(prefsOff),
+            calendars = emptyList()
+        )
+        val encoded = OfflineBackupCodec.encode(payload)
+        val decoded = OfflineBackupCodec.decode(encoded).getOrThrow()
+        assertFalse(decoded.preferences.dynamicAppIcon)
+        assertFalse(decoded.preferences.toUserPreferences(existingHiddenSystemIds = emptySet()).dynamicAppIcon)
+
+        // Legacy backup JSON without dynamicAppIcon field must default to true
+        val legacyJson = encoded.replace(Regex(",\\s*\"dynamicAppIcon\":\\s*(true|false)"), "")
+        assertFalse(legacyJson.contains("dynamicAppIcon"))
+        val decodedLegacy = OfflineBackupCodec.decode(legacyJson).getOrThrow()
+        assertTrue(decodedLegacy.preferences.dynamicAppIcon)
+        assertTrue(decodedLegacy.preferences.toUserPreferences(existingHiddenSystemIds = emptySet()).dynamicAppIcon)
+    }
+
+    @Test
+    fun `adaptiveWidthClassFor maps compact medium and expanded M3 breakpoints accurately`() {
+        assertEquals(AdaptiveWidthClass.COMPACT, adaptiveWidthClassFor(360f))
+        assertEquals(AdaptiveWidthClass.COMPACT, adaptiveWidthClassFor(599.9f))
+        assertEquals(AdaptiveWidthClass.MEDIUM, adaptiveWidthClassFor(600f))
+        assertEquals(AdaptiveWidthClass.MEDIUM, adaptiveWidthClassFor(839.9f))
+        assertEquals(AdaptiveWidthClass.EXPANDED, adaptiveWidthClassFor(840f))
+        assertEquals(AdaptiveWidthClass.EXPANDED, adaptiveWidthClassFor(1280f))
     }
 }

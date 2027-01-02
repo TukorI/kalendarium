@@ -360,7 +360,9 @@ class CalendarRepository(
             .joinToString(",")
 
         val cal = dao.getCalendarById(existing.calendarId)
-        val isCalDav = cal?.accountId != null && !cal.calDavUrl.isNullOrBlank()
+        val calAccountId = cal?.accountId
+        val calUrl = cal?.calDavUrl?.takeIf { it.isNotBlank() }
+        val isCalDav = calAccountId != null && calUrl != null
         val nextAction = if (isCalDav) {
             if (existing.pendingSyncAction == SyncAction.CREATE) SyncAction.CREATE else SyncAction.UPDATE
         } else {
@@ -374,13 +376,13 @@ class CalendarRepository(
         dao.updateEvent(persisted)
 
         var remoteWarning: String? = null
-        if (isCalDav && cal != null) {
+        if (calAccountId != null && calUrl != null) {
             val pushRes = runCatching {
-                val account = dao.getAccountById(cal.accountId!!)
+                val account = dao.getAccountById(calAccountId)
                 if (account != null) {
                     val password = CredentialCipher.decrypt(account.encryptedPassword)
                     val targetHref = persisted.calDavHref
-                        ?: "${cal.calDavUrl!!.trimEnd('/')}/${sanitizeUidForHref(persisted.uid)}.ics"
+                        ?: "${calUrl.trimEnd('/')}/${sanitizeUidForHref(persisted.uid)}.ics"
                     val (href, newEtag) = calDavClient.putEvent(
                         targetEventUrl = targetHref,
                         icsPayload = ICalendarCodec.serializeEvent(persisted),

@@ -1,8 +1,7 @@
 - Erstveröffentlichung von Kalendarium (v1.0.0)
-- Jahres-, Monats-, wischbare Wochen- und 24h-Tagesansicht im Dunkel- & Hellmodus
-- Drag & Drop in der Tageszeitachse (15-Minuten-Raster) zum schnellen Verschieben
-- Lokale Termin-Erinnerungen (inkl. VALARM-Sync) sowie Homescreen-Widgets (Agenda & Heute)
-- Offline-Feiertage (D/A/CH inkl. aller 16 deutschen Bundesländer) und erweiterte Wiederholungen (Mo–Fr, alle 2 Wochen, Ende/Anzahl)
-- Duplizieren & Teilen, klickbare Orte/Links/Telefonnummern sowie automatischer CalDAV-Hintergrund-Sync (WorkManager)
-- Vollständig auf Deutsch und Englisch verfügbar
-- 100 % Open Source (GPL-3.0), trackerfrei und ohne Google Play Services
+- Dynamisches App-Icon mit aktuellem Tag (1–31) und Kalendarium-Logo
+- Agenda-, Jahres-, Monats-, Wochen- und 24h-Tagesansicht (Hell & Dunkel)
+- Drag & Drop in der Tages- und Wochenansicht (15-Min.-Raster)
+- Lokale Erinnerungen mit Schlummern sowie Homescreen-Widgets
+- Offline-Feiertage (D/A/CH), lokale JSON-Backups, DAVx⁵ & CalDAV
+- 100 % Open Source (GPL-3.0), werbe- und trackerfrei

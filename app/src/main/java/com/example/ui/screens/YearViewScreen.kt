@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -125,24 +126,27 @@ fun YearViewScreen(
             modifier = Modifier.fillMaxSize(),
             label = "year_grid_transition"
         ) { activeYear ->
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(months, key = { it }) { month ->
-                    MiniMonthCard(
-                        year = activeYear,
-                        month = month,
-                        today = today,
-                        firstDayMonday = firstDayMonday,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onMonthClick(month)
-                        }
-                    )
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val columnCount = if (maxWidth >= 600.dp) 4 else 3
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columnCount),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(months, key = { it }) { month ->
+                        MiniMonthCard(
+                            year = activeYear,
+                            month = month,
+                            today = today,
+                            firstDayMonday = firstDayMonday,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onMonthClick(month)
+                            }
+                        )
+                    }
                 }
             }
         }

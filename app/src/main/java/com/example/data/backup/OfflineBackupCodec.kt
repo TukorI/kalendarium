@@ -15,7 +15,8 @@ data class BackupPreferences(
     val monthSplitMode: Boolean,
     val holidayRegion: String,
     val holidaysVisible: Boolean,
-    val calDavSyncIntervalHours: Int
+    val calDavSyncIntervalHours: Int,
+    val dynamicAppIcon: Boolean = true
 ) {
     fun toUserPreferences(existingHiddenSystemIds: Set<Long>): UserPreferences {
         val theme = ThemePreference.entries.firstOrNull { it.name == themePreference }
@@ -34,7 +35,8 @@ data class BackupPreferences(
             hiddenSystemCalendarIds = existingHiddenSystemIds,
             holidayRegion = region,
             holidaysVisible = holidaysVisible,
-            calDavSyncIntervalHours = calDavSyncIntervalHours.coerceIn(0, 168)
+            calDavSyncIntervalHours = calDavSyncIntervalHours.coerceIn(0, 168),
+            dynamicAppIcon = dynamicAppIcon
         )
     }
 
@@ -48,7 +50,8 @@ data class BackupPreferences(
             monthSplitMode = prefs.monthSplitMode,
             holidayRegion = prefs.holidayRegion.name,
             holidaysVisible = prefs.holidaysVisible,
-            calDavSyncIntervalHours = prefs.calDavSyncIntervalHours
+            calDavSyncIntervalHours = prefs.calDavSyncIntervalHours,
+            dynamicAppIcon = prefs.dynamicAppIcon
         )
     }
 }
@@ -109,7 +112,8 @@ object OfflineBackupCodec {
         sb.append("    \"monthSplitMode\": ").append(p.monthSplitMode).append(",\n")
         sb.append("    \"holidayRegion\": ").append(jsonString(p.holidayRegion)).append(",\n")
         sb.append("    \"holidaysVisible\": ").append(p.holidaysVisible).append(",\n")
-        sb.append("    \"calDavSyncIntervalHours\": ").append(p.calDavSyncIntervalHours).append("\n")
+        sb.append("    \"calDavSyncIntervalHours\": ").append(p.calDavSyncIntervalHours).append(",\n")
+        sb.append("    \"dynamicAppIcon\": ").append(p.dynamicAppIcon).append("\n")
         sb.append("  },\n")
 
         sb.append("  \"calendars\": [\n")
@@ -186,7 +190,8 @@ object OfflineBackupCodec {
             monthSplitMode = prefsObj?.boolOrNull("monthSplitMode") ?: true,
             holidayRegion = prefsObj?.stringOrNull("holidayRegion") ?: HolidayRegion.NONE.name,
             holidaysVisible = prefsObj?.boolOrNull("holidaysVisible") ?: true,
-            calDavSyncIntervalHours = (prefsObj?.intOrNull("calDavSyncIntervalHours") ?: 0).coerceIn(0, 168)
+            calDavSyncIntervalHours = (prefsObj?.intOrNull("calDavSyncIntervalHours") ?: 0).coerceIn(0, 168),
+            dynamicAppIcon = prefsObj?.boolOrNull("dynamicAppIcon") ?: true
         )
 
         val rawCalendars = root.arrayOrNull("calendars")

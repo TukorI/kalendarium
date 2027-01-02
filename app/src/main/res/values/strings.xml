@@ -88,11 +88,12 @@
     <string name="settings_sunday">Sonntag</string>
     <string name="settings_week_numbers">Kalenderwochen (KW)</string>
     <string name="settings_week_numbers_sub">ISO-8601 Wochennummern links im Raster anzeigen</string>
+    <string name="settings_dynamic_icon">Datum im App-Icon</string>
+    <string name="settings_dynamic_icon_sub">Zeigt den aktuellen Tag (1–31) hinter dem K-Logo (bei manchen Launchern ggf. deaktivieren)</string>
     <string name="settings_default_duration">Standard-Termindauer</string>
-    <string name="settings_section_support">UNTERSTÜTZEN</string>
-    <string name="support_title">Entwicklung unterstützen</string>
-    <string name="support_subtitle">Freiwillig einen Kaffee auf buymeacoffee.com/tukori ausgeben</string>
-    <string name="settings_section_foss">DATENSCHUTZ &amp; OPEN SOURCE</string>
+    <string name="settings_section_foss">DATENSCHUTZ &amp; APP-INFO</string>
+    <string name="settings_privacy_policy_title">Datenschutzerklärung</string>
+    <string name="settings_privacy_policy_sub">Berechtigungen &amp; lokale Datenverarbeitung einsehen</string>
 
     <!-- Widgets -->
     <string name="widget_agenda_name">Kalendarium Agenda</string>

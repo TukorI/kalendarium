@@ -1,21 +1,21 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Kalendarium R8 / ProGuard rules for Google Play Release AAB & APK
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Preserve line numbers and source filenames for readable Google Play Console stack traces
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep WorkManager CoroutineWorker instantiated via reflection
+-keep class com.example.sync.CalDavSyncWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep AndroidManifest entry points (Activity, BroadcastReceivers, AppWidgets)
+-keep class com.example.MainActivity { *; }
+-keep class com.example.notifications.EventReminderReceiver { *; }
+-keep class com.example.widget.KalendariumAgendaWidget { *; }
+-keep class com.example.widget.KalendariumMonthWidget { *; }
+
+# Keep Room database, entities, and DAOs safe from aggressive shrinking
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao interface * { *; }

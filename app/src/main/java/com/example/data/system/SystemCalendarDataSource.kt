@@ -525,7 +525,13 @@ class SystemCalendarDataSource(private val context: Context) {
                 throw SecurityException(if (en) "Missing calendar write permission." else "Kalender-Schreibberechtigung fehlt.")
             }
             val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, systemEventId)
-            context.contentResolver.delete(uri, null, null)
+            val deletedRows = context.contentResolver.delete(uri, null, null)
+            if (deletedRows <= 0 && systemEventStillExists(systemEventId)) {
+                throw IllegalStateException(
+                    if (en) "This calendar event cannot be deleted (read-only or managed externally)."
+                    else "Dieser Termin kann im Systemkalender nicht gelöscht werden (schreibgeschützt oder extern verwaltet)."
+                )
+            }
             Unit
         }
     }
@@ -541,27 +547,126 @@ class SystemCalendarDataSource(private val context: Context) {
             if (!hasWritePermission()) {
                 throw SecurityException(if (en) "Missing calendar write permission." else "Kalender-Schreibberechtigung fehlt.")
             }
-            val originalInstanceTime = if (isAllDay) {
+            val eventMeta = querySystemEventMeta(systemEventId)
+            val effectiveAllDay = eventMeta?.isAllDay ?: isAllDay
+
+            // If this row is already a recurrence exception (ORIGINAL_ID != null), cancel it directly
+            // instead of inserting a nested exception under CONTENT_EXCEPTION_URI.
+            if (eventMeta != null && eventMeta.originalId != null) {
+                val rowUri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, systemEventId)
+                val cancelValues = ContentValues().apply {
+                    put(CalendarContract.Events.STATUS, CalendarContract.Events.STATUS_CANCELED)
+                }
+                val updated = context.contentResolver.update(rowUri, cancelValues, null, null)
+                if (updated <= 0) {
+                    context.contentResolver.delete(rowUri, null, null)
+                }
+                return@runCatching
+            }
+
+            val originalInstanceTime = if (effectiveAllDay) {
                 occurrenceDate.toEpochMillis(0, 0, TimeZone.getTimeZone("UTC"))
             } else {
                 occurrenceStartMillis
             }
+
+            // Android's CalendarProvider2 automatically copies ORIGINAL_ALL_DAY, ORIGINAL_ID,
+            // ORIGINAL_SYNC_ID, and CALENDAR_ID from the master event and throws
+            // IllegalArgumentException("Exceptions can't overwrite originalAllDay") if supplied.
             val exceptionUri = ContentUris.withAppendedId(
                 CalendarContract.Events.CONTENT_EXCEPTION_URI,
                 systemEventId
             )
-            val values = ContentValues().apply {
+            val exceptionValues = ContentValues().apply {
                 put(CalendarContract.Events.ORIGINAL_INSTANCE_TIME, originalInstanceTime)
-                put(CalendarContract.Events.ORIGINAL_ALL_DAY, if (isAllDay) 1 else 0)
                 put(CalendarContract.Events.STATUS, CalendarContract.Events.STATUS_CANCELED)
             }
-            context.contentResolver.insert(exceptionUri, values)
-                ?: throw IllegalStateException(
-                    if (en) "Could not create exception in system calendar."
-                    else "Ausnahme konnte im Systemkalender nicht erstellt werden."
+
+            val insertedViaException = runCatching {
+                context.contentResolver.insert(exceptionUri, exceptionValues) != null
+            }.getOrDefault(false)
+
+            if (!insertedViaException) {
+                // Fallback for local/OEM calendar providers that reject CONTENT_EXCEPTION_URI:
+                // append the occurrence date directly to the master event's EXDATE list.
+                val mergedIsoExDates = mergeIsoExDates(
+                    existingRawExDates = eventMeta?.rawExDate.orEmpty(),
+                    newDate = occurrenceDate
                 )
+                val formattedExDates = formatSystemExDates(
+                    exDatesIso = mergedIsoExDates,
+                    startMillis = eventMeta?.dtStart?.takeIf { it > 0L } ?: occurrenceStartMillis,
+                    isAllDay = effectiveAllDay
+                )
+                val masterUri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, systemEventId)
+                val exDateValues = ContentValues().apply {
+                    put(CalendarContract.Events.EXDATE, formattedExDates)
+                }
+                val updated = context.contentResolver.update(masterUri, exDateValues, null, null)
+                if (updated <= 0) {
+                    throw IllegalStateException(
+                        if (en) "Could not remove this occurrence from the system calendar."
+                        else "Einzeltermin konnte im Systemkalender nicht entfernt werden."
+                    )
+                }
+            }
             Unit
         }
+    }
+
+    private data class SystemEventMeta(
+        val originalId: Long?,
+        val isAllDay: Boolean,
+        val dtStart: Long,
+        val rawExDate: String
+    )
+
+    private fun querySystemEventMeta(systemEventId: Long): SystemEventMeta? {
+        val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, systemEventId)
+        val projection = arrayOf(
+            CalendarContract.Events.ORIGINAL_ID,
+            CalendarContract.Events.ALL_DAY,
+            CalendarContract.Events.DTSTART,
+            CalendarContract.Events.EXDATE
+        )
+        return runCatching {
+            context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val origIdx = cursor.getColumnIndex(CalendarContract.Events.ORIGINAL_ID)
+                val allDayIdx = cursor.getColumnIndex(CalendarContract.Events.ALL_DAY)
+                val dtStartIdx = cursor.getColumnIndex(CalendarContract.Events.DTSTART)
+                val exDateIdx = cursor.getColumnIndex(CalendarContract.Events.EXDATE)
+                SystemEventMeta(
+                    originalId = if (origIdx >= 0 && !cursor.isNull(origIdx)) cursor.getLong(origIdx) else null,
+                    isAllDay = allDayIdx >= 0 && cursor.getInt(allDayIdx) == 1,
+                    dtStart = if (dtStartIdx >= 0 && !cursor.isNull(dtStartIdx)) cursor.getLong(dtStartIdx) else 0L,
+                    rawExDate = if (exDateIdx >= 0) cursor.getString(exDateIdx).orEmpty() else ""
+                )
+            }
+        }.getOrNull()
+    }
+
+    private fun systemEventStillExists(systemEventId: Long): Boolean {
+        val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, systemEventId)
+        val projection = arrayOf(CalendarContract.Events._ID, CalendarContract.Events.DELETED)
+        return runCatching {
+            context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use false
+                val delIdx = cursor.getColumnIndex(CalendarContract.Events.DELETED)
+                val isDeleted = delIdx >= 0 && !cursor.isNull(delIdx) && cursor.getInt(delIdx) == 1
+                !isDeleted
+            } ?: false
+        }.getOrDefault(false)
+    }
+
+    internal fun mergeIsoExDates(existingRawExDates: String, newDate: CalDate): String {
+        val existingIso = parseSystemExDatesToIso(existingRawExDates)
+        val combined = linkedSetOf<String>()
+        if (existingIso.isNotBlank()) {
+            existingIso.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { combined.add(it) }
+        }
+        combined.add(newDate.toIsoString())
+        return combined.sorted().joinToString(",")
     }
 
     suspend fun requestSystemCalendarSync() = withContext(Dispatchers.IO) {
