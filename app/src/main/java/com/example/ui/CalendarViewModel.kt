@@ -318,6 +318,7 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             repository.ensureDefaultCalendar()
             ReminderScheduler.rescheduleAll(appContext)
+            DynamicIconManager.scheduleMidnightRefresh(appContext)
             WidgetUpdater.refreshAll(appContext)
             val prefs = prefsRepository.getPreferencesOnce()
             if (prefs.calDavSyncIntervalHours > 0) {
@@ -518,8 +519,11 @@ class CalendarViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun syncAppIcon() {
-        val enabled = uiState.value.preferences.dynamicAppIcon
-        DynamicIconManager.syncIcon(appContext, enabled)
+        viewModelScope.launch(Dispatchers.IO) {
+            val prefs = prefsRepository.getPreferencesOnce()
+            DynamicIconManager.syncIcon(appContext, prefs.dynamicAppIcon)
+            DynamicIconManager.scheduleMidnightRefresh(appContext)
+        }
     }
 
     fun setCalendarVisibility(calendar: UnifiedCalendar, visible: Boolean) {

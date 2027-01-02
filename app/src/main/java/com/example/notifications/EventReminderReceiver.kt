@@ -67,6 +67,7 @@ class EventReminderReceiver : BroadcastReceiver() {
                     eventId = eventId
                 )
             }
+            DynamicIconManager.ACTION_MIDNIGHT_REFRESH,
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
@@ -77,6 +78,7 @@ class EventReminderReceiver : BroadcastReceiver() {
                     try {
                         val prefs = PreferencesRepository(context).getPreferencesOnce()
                         DynamicIconManager.syncIcon(context, prefs.dynamicAppIcon)
+                        DynamicIconManager.scheduleMidnightRefresh(context)
                         ReminderScheduler.rescheduleAll(context)
                         WidgetUpdater.refreshAll(context)
                     } finally {

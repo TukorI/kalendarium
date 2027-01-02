@@ -1478,4 +1478,14 @@ class CalendarCoreTest {
         assertEquals(AdaptiveWidthClass.EXPANDED, adaptiveWidthClassFor(840f))
         assertEquals(AdaptiveWidthClass.EXPANDED, adaptiveWidthClassFor(1280f))
     }
+
+    @Test
+    fun `dynamicIconManager nextMidnightTriggerMillis targets 00 00 05 next day across year boundary`() {
+        val berlin = TimeZone.getTimeZone("Europe/Berlin")
+        val lateDec31 = CalDate(2026, 12, 31).toEpochMillis(23, 50, berlin)
+        val trigger = DynamicIconManager.nextMidnightTriggerMillis(lateDec31, berlin)
+        assertTrue(trigger > lateDec31)
+        assertEquals(CalDate(2027, 1, 1), CalDate.fromEpochMillis(trigger, berlin))
+        assertEquals(CalTime(0, 0), CalTime.fromEpochMillis(trigger, berlin))
+    }
 }
